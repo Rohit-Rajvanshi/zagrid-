@@ -214,8 +214,11 @@ class ZagridWindow:
             for sentence in splitter.flush():
                 speaker.say(sentence)
 
-        def on_tool_start():  # e.g. adding to Notion: don't sit in silence
-            speaker.say("On it.")
+        def on_tool_start(name):  # don't sit in silence while a tool runs
+            if name == "advisor":
+                speaker.say("Let me think about that one.")
+            else:
+                speaker.say("On it.")
 
         try:
             say, full_reply, keep_listening = self.conversation.send(

@@ -49,7 +49,7 @@ hotkey ─► screenshot ─► panel ─► mic ─► Whisper (local) ─► C
 | `zagrid/theme.py` | Colors per state, color blending, rounded thumbnail and rounded window corners |
 | `zagrid/audio.py` | Records the mic, measures loudness for the waveform, and detects when you stop talking |
 | `zagrid/transcribe.py` | Speech to text with `faster-whisper` (`base.en` model, runs on the CPU) |
-| `zagrid/vision.py` | The conversation with Claude: screenshot, history, structured replies, and the Notion tool loop |
+| `zagrid/vision.py` | The conversation with Claude: screenshot, history, streamed structured replies, the Notion tool loop, and the model setup (see below) |
 | `zagrid/notion.py` | Creates a task row in the Notion Tasks database |
 | `zagrid/speech.py` | Natural text to speech with Kokoro (local). Makes the next sentence while the current one plays |
 | `zagrid/sentences.py` | Cuts streaming text into whole sentences so each can be spoken right away |
@@ -92,6 +92,13 @@ python main.py
 Click any window, press `Ctrl+Alt+Z`, and talk. Press `Ctrl+C` in the terminal to quit.
 
 The first run downloads the Whisper model (about 140 MB). Screenshots are saved in `screenshots\`, which is also git-ignored.
+
+## Which model answers
+
+`USE_ADVISOR` at the top of `zagrid/vision.py` picks the setup:
+
+- **`True` (default):** **Claude Sonnet 5.5** (faster, and half Opus's price) answers everything. When a question is genuinely hard (tricky code, math, a confusing screenshot), Sonnet decides by itself to consult **Claude Opus 5.5** through the API's *advisor tool*, then answers with that guidance. Zagrid says "Let me think about that one" while it does.
+- **`False`:** **Claude Opus 5.5** at low effort answers everything (the setup from commit `e5af1a9`).
 
 ## Roadmap
 

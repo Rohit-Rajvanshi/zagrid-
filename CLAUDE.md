@@ -15,7 +15,7 @@ A personal assistant for Windows, built step by step as a learning project.
 ## Stack
 - Python 3.13, running on Windows. Project lives at C:\Users\ryuga\zagrid (venv in .venv)
 - UI: tkinter. Mic: sounddevice + numpy. Speech-to-text: faster-whisper (local, base.en). Text-to-speech: Kokoro (kokoro-onnx, local, models/ git-ignored), streamed sentence by sentence from Claude's streaming reply
-- Claude API (`anthropic` SDK, model claude-opus-5-5), Notion API (`notion-client`, API version 2025-09-03, pages are created under the Tasks *data source* ID)
+- Claude API (`anthropic` SDK). USE_ADVISOR in vision.py: True = claude-sonnet-5-5 executor + claude-opus-5-5 advisor tool (beta, being trialled); False = claude-opus-5-5 at effort low (fallback setup, commit e5af1a9). Notion API (`notion-client`, API version 2025-09-03, pages are created under the Tasks *data source* ID)
 - Secrets live in a `.env` file, never in code. `.env` is never committed.
 
 ## Working rules (follow these every session)

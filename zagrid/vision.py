@@ -13,8 +13,19 @@ from zagrid.notion import add_task
 
 load_dotenv()  # copies the values in .env into os.environ
 
-MODEL = "claude-opus-5-5"
-# How hard Claude thinks before answering. "low" = the first word arrives
+# Two setups, switch with USE_ADVISOR:
+#  True:  Sonnet (faster, half Opus's price) answers everything and decides
+#         by itself when a question is hard enough to consult Opus
+#         (the "advisor tool").
+#  False: Opus answers everything at low effort (commit e5af1a9's setup).
+USE_ADVISOR = True
+
+if USE_ADVISOR:
+    MODEL = "claude-sonnet-5-5"
+    ADVISOR_MODEL = "claude-opus-5-5"
+else:
+    MODEL = "claude-opus-5-5"
+# How hard the answering model thinks. "low" = the first word arrives
 # sooner, which matters for voice. Try "medium" if answers feel shallow.
 EFFORT = "low"
 USER_NAME = "Rohit"
@@ -52,6 +63,17 @@ Your reply has two parts:
   repeat it here.
 
 """
+
+ADVISOR_PROMPT = """
+
+You have an "advisor" tool that consults a much smarter model. Consult it
+before answering when the request is genuinely hard: explaining or debugging
+non-trivial code, math, dense or confusing screenshots, or anything that
+needs careful multi-step reasoning. Do NOT consult it for simple things:
+adding a task, reading text that's plainly visible, quick facts, small talk.
+"""
+if USE_ADVISOR:
+    SYSTEM_PROMPT += ADVISOR_PROMPT
 
 # Structured output: Claude's final reply must be exactly this JSON shape,
 # so the code knows what to say, what to show, and whether to listen again.
@@ -97,6 +119,30 @@ NOTION_TOOL = {
 }
 
 
+# The advisor is a "server tool": Anthropic runs it, not our code.
+ADVISOR_TOOL = {
+    "type": "advisor_20260301",
+    "name": "advisor",
+    "model": ADVISOR_MODEL if USE_ADVISOR else "",
+    "max_uses": 2,                         # at most 2 consultations per reply
+    "caching": {"type": "ephemeral"},      # follow-up turns reuse its prompt
+}
+
+
+def _request_settings():
+    """The parts of the API request that differ between the two setups."""
+    settings = {
+        "tools": [NOTION_TOOL],
+        # If the safety filter wrongly declines, retry on another model.
+        "betas": ["server-side-fallback-2026-07-01"],
+        "fallbacks": "default",
+    }
+    if USE_ADVISOR:
+        settings["tools"].append(ADVISOR_TOOL)
+        settings["betas"].append("advisor-tool-2026-03-01")
+    return settings
+
+
 class Conversation:
     def __init__(self, screenshot_path):
         self.screenshot_path = screenshot_path
@@ -108,11 +154,12 @@ class Conversation:
         """Send what the user said. While Claude's reply streams in:
           on_say(text)     gets each new piece of the spoken part ("say")
           on_say_done()    is called when "say" is complete
-          on_tool_start()  is called when Claude starts using a tool
+          on_tool_start(name)  is called when Claude starts using a tool
+                               ("add_notion_task" or "advisor")
         Returns (text_to_say, full_reply, keep_listening) at the end."""
         on_say = on_say or (lambda text: None)
         on_say_done = on_say_done or (lambda: None)
-        on_tool_start = on_tool_start or (lambda: None)
+        on_tool_start = on_tool_start or (lambda name: None)
 
         if not os.environ.get("ANTHROPIC_API_KEY"):
             msg = "I don't have an API key yet. Add it to the dot env file."
@@ -137,22 +184,19 @@ class Conversation:
                 model=MODEL,
                 max_tokens=16000,
                 system=SYSTEM_PROMPT,
-                tools=[NOTION_TOOL],
                 messages=self.messages,
                 output_config={"format": REPLY_FORMAT, "effort": EFFORT},
                 # Later turns reuse the cached screenshot: cheaper and faster.
                 cache_control={"type": "ephemeral"},
-                # If Claude's safety filter wrongly declines, retry on another
-                # model.
-                betas=["server-side-fallback-2026-07-01"],
-                fallbacks="default",
+                **_request_settings(),  # tools, betas, fallbacks
             ) as stream:
                 for event in stream:
                     if event.type == "text":
                         say_reader.feed(event.text)
                     elif (event.type == "content_block_start"
-                          and event.content_block.type == "tool_use"):
-                        on_tool_start()
+                          and event.content_block.type in
+                          ("tool_use", "server_tool_use")):
+                        on_tool_start(event.content_block.name)
                 response = stream.get_final_message()
 
             if response.stop_reason == "refusal":
@@ -160,10 +204,17 @@ class Conversation:
                 return msg, msg, False
 
             # The reply goes back into the history unchanged (it can contain
-            # hidden "thinking" blocks the API checks next turn).
-            self.messages.append(
-                {"role": "assistant", "content": _for_history(response.content)})
+            # hidden "thinking" blocks the API checks next turn, and the
+            # advisor's encrypted advice).
+            blocks = _for_history(response.content)
+            last = self.messages[-1]
+            if last["role"] == "assistant":  # resuming after a pause: same turn
+                last["content"] = list(last["content"]) + list(blocks)
+            else:
+                self.messages.append({"role": "assistant", "content": blocks})
 
+            if response.stop_reason == "pause_turn":
+                continue  # a server tool (the advisor) paused: just resume
             if response.stop_reason != "tool_use":
                 break
             results = [_run_tool(b) for b in response.content
