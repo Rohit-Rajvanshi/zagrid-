@@ -16,6 +16,7 @@ from PIL import Image, ImageTk
 
 from zagrid import viewer
 from zagrid.audio import Recorder
+from zagrid.sentences import SentenceSplitter
 from zagrid.speech import Speaker
 from zagrid.theme import (BG, BORDER, DIM, FG, STATE_COLORS, SURFACE, blend,
                           round_corners, rounded_image)
@@ -79,10 +80,12 @@ class ZagridWindow:
         self.root = root
         self.screenshot_path = screenshot_path
         self.conversation = Conversation(screenshot_path)
-        self.speaker = Speaker()
+        self.speaker = None           # a new Speaker for every reply
         self.recorder = None
         self.results = queue.Queue()  # background threads -> UI thread
         self.listen_after_speaking = False
+        self.interrupted = False      # you tapped the orb while it spoke
+        self.speak_levels = []        # voice loudness history for the bars
         self.prompt_text = ""         # what you said (last turn)
         self.reply_text = ""          # Zagrid's full reply (last turn)
         self.viewer = None            # the open center viewer, if any
@@ -175,6 +178,7 @@ class ZagridWindow:
                            fg=blend(STATE_COLORS[state][0], FG, 0.25))
 
     def start_listening(self):
+        self.interrupted = False
         self.recorder = Recorder()
         self.recorder.start()
         self.set_state("listening")
@@ -188,10 +192,43 @@ class ZagridWindow:
         if self.state == "listening":
             self.recorder.done.set()        # stop now; tick() handles the rest
         elif self.state == "speaking":
-            self.listen_after_speaking = True
+            self.interrupted = True
             self.speaker.stop()             # interrupt, then listen
         elif self.state in ("retry", "done", "error"):
             self.start_listening()          # talk again
+
+    def ask(self, text):
+        """Runs in the background. Claude's reply streams in, gets cut into
+        sentences, and each sentence is spoken as soon as it's complete:
+            Claude -> "say" pieces -> SentenceSplitter -> Speaker"""
+        speaker = self.speaker = Speaker()
+        splitter = SentenceSplitter()
+        streamed = []
+
+        def on_say(piece):
+            streamed.append(piece)
+            for sentence in splitter.feed(piece):
+                speaker.say(sentence)
+
+        def on_say_done():  # speak the last sentence now, not at the very end
+            for sentence in splitter.flush():
+                speaker.say(sentence)
+
+        def on_tool_start():  # e.g. adding to Notion: don't sit in silence
+            speaker.say("On it.")
+
+        try:
+            say, full_reply, keep_listening = self.conversation.send(
+                text, on_say, on_say_done, on_tool_start)
+        except Exception:
+            speaker.stop()
+            raise
+        if not streamed:  # nothing streamed (no API key, refusal): say it all
+            splitter.feed(say)
+        for sentence in splitter.flush():
+            speaker.say(sentence)
+        speaker.finish()
+        return full_reply, keep_listening
 
     def run_in_background(self, kind, func, *args):
         """Slow work (Whisper, Claude, speaking) runs off the UI thread so the
@@ -214,18 +251,17 @@ class ZagridWindow:
             self.prompt_text = value
             self.prompt_pill.set_enabled(True)
             self.set_state("thinking")
-            self.run_in_background("reply", self.conversation.send, value)
+            self.run_in_background("reply", self.ask, value)
 
-        elif kind == "reply":
-            say, full_reply, keep_listening = value
+        elif kind == "reply":  # Claude is finished (speech may still be going)
+            full_reply, keep_listening = value
             self.reply_text = full_reply
             self.reply_pill.set_enabled(True)
             self.listen_after_speaking = keep_listening
-            self.set_state("speaking")
-            self.run_in_background("spoken", self.speaker.speak, say)
+            self.run_in_background("spoken", self.speaker.wait)
 
         elif kind == "spoken":
-            if self.listen_after_speaking:
+            if self.listen_after_speaking or self.interrupted:
                 self.start_listening()      # wait for his reply
             else:
                 self.finish_conversation()
@@ -245,6 +281,11 @@ class ZagridWindow:
             return
         if self.state == "listening" and self.recorder.done.is_set():
             self.finish_listening()
+        if self.state == "thinking" and self.speaker and self.speaker.is_playing:
+            self.speak_levels = []
+            self.set_state("speaking")  # first sentence has started playing
+        if self.state == "speaking":
+            self.speak_levels.append(self.speaker.level())
 
         while not self.results.empty():
             self.handle_result(*self.results.get())
@@ -255,10 +296,15 @@ class ZagridWindow:
         self.win.after(TICK_MS, self.tick)
 
     def voice_level(self):
-        """Your current loudness, 0..1 (sqrt so quiet speech still shows)."""
-        if self.state != "listening" or not self.recorder.levels:
+        """Current loudness 0..1: yours while listening, Zagrid's while
+        speaking (sqrt so quiet sounds still show)."""
+        if self.state == "listening" and self.recorder.levels:
+            level = self.recorder.levels[-1]
+        elif self.state == "speaking" and self.speak_levels:
+            level = self.speak_levels[-1]
+        else:
             return 0.0
-        return min(1.0, (self.recorder.levels[-1] / 0.2) ** 0.5)
+        return min(1.0, (level / 0.2) ** 0.5)
 
     def draw_orb(self):
         c = self.orb
@@ -268,10 +314,8 @@ class ZagridWindow:
         t = self.frame
 
         # How much the glow "breathes" depends on the state.
-        if self.state == "listening":
+        if self.state in ("listening", "speaking"):
             pulse = self.voice_level()
-        elif self.state == "speaking":
-            pulse = 0.5 + 0.5 * math.sin(t * 0.25)
         elif self.state in ("thinking", "transcribing"):
             pulse = 0.3 + 0.2 * math.sin(t * 0.12)
         else:
@@ -313,8 +357,8 @@ class ZagridWindow:
                       width=w)
 
     def draw_wave(self):
-        """Rounded bars. Listening: your real voice (newest on the right).
-        Speaking: a lively synthetic wave. Thinking: a travelling ripple."""
+        """Rounded bars, newest on the right. Listening: your voice.
+        Speaking: Zagrid's voice. Thinking: a travelling ripple."""
         c = self.wave
         c.delete("all")
         bar = max(3, int(4 * self.s))
@@ -324,14 +368,12 @@ class ZagridWindow:
         color_a, color_b = STATE_COLORS[self.state]
         t = self.frame
 
-        if self.state == "listening":
-            levels = self.recorder.levels[-count:]
+        if self.state in ("listening", "speaking"):
+            history = (self.recorder.levels if self.state == "listening"
+                       else self.speak_levels)
+            levels = history[-count:]
             levels = [0.0] * (count - len(levels)) + levels  # pad left
             heights = [min(1.0, (lv / 0.2) ** 0.5) for lv in levels]
-        elif self.state == "speaking":
-            heights = [0.2 + 0.8 * abs(math.sin(t * 0.21 + i * 0.5)
-                                       * math.sin(t * 0.07 + i * 0.17))
-                       for i in range(count)]
         elif self.state in ("thinking", "transcribing"):
             heights = [0.25 * max(0.0, math.sin(t * 0.18 - i * 0.3)) ** 3
                        for i in range(count)]
@@ -355,5 +397,6 @@ class ZagridWindow:
     def close(self):
         if self.recorder:
             self.recorder.stop()
-        self.speaker.stop()
+        if self.speaker:
+            self.speaker.stop()
         self.win.destroy()

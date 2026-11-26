@@ -7,7 +7,7 @@ A voice-first personal assistant for Windows. Press a hotkey, talk about what's 
 1. **`Ctrl+Alt+Z`** takes a screenshot of the window you're looking at.
 2. A small panel appears in the **top-right corner** (like Siri on a Mac) with the mic **already listening** and a live waveform of your voice. It **never takes focus**: you stay in the app you were using, and you can keep typing there.
 3. You speak. It stops recording when you pause, and your speech is turned into text **locally** with Whisper.
-4. The screenshot and your words go to **Claude**. Zagrid **says** a short 2–3 sentence status out loud, and the full answer waits behind the **Reply** button.
+4. The screenshot and your words go to **Claude**. Zagrid **says** a short 2–3 sentence status out loud in a natural voice (Kokoro, running locally), and the full answer waits behind the **Reply** button. The reply is **streamed**: Zagrid starts talking at the first finished sentence, while Claude is still writing the rest.
 5. It's a conversation, not a single command:
    - **Ask about the screen** ("what does this line mean?"). Zagrid explains, then keeps listening for follow-ups.
    - **Be vague.** Zagrid asks one short question at a time until it understands.
@@ -32,9 +32,10 @@ A voice-first personal assistant for Windows. Press a hotkey, talk about what's 
 ## How it works
 
 ```
-hotkey ─► screenshot ─► panel ─► mic ─► Whisper (local) ─► Claude (vision + tools)
-                          ▲                                   │
-                          └──── listen again ◄── speak reply ◄┘
+hotkey ─► screenshot ─► panel ─► mic ─► Whisper (local) ─► Claude (vision + tools, streamed)
+                          ▲                                   │ "say" text, piece by piece
+                          │                                   ▼
+                          └── listen again ◄── Kokoro voice ◄── sentence splitter
                                                               │
                                               add_notion_task ─► Notion
 ```
@@ -50,7 +51,8 @@ hotkey ─► screenshot ─► panel ─► mic ─► Whisper (local) ─► C
 | `zagrid/transcribe.py` | Speech to text with `faster-whisper` (`base.en` model, runs on the CPU) |
 | `zagrid/vision.py` | The conversation with Claude: screenshot, history, structured replies, and the Notion tool loop |
 | `zagrid/notion.py` | Creates a task row in the Notion Tasks database |
-| `zagrid/speech.py` | Text to speech with the voice built into Windows (System.Speech via PowerShell) |
+| `zagrid/speech.py` | Natural text to speech with Kokoro (local). Makes the next sentence while the current one plays |
+| `zagrid/sentences.py` | Cuts streaming text into whole sentences so each can be spoken right away |
 
 ## Setup
 
@@ -62,7 +64,13 @@ python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
 copy .env.example .env
+
+mkdir models
+curl -L -o models\kokoro-v1.0.onnx https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx
+curl -L -o models\voices-v1.0.bin https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin
 ```
+
+The `models\` folder (about 350 MB, the Kokoro voice) is git-ignored.
 
 Then fill in `.env`:
 

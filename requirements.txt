@@ -6,3 +6,4 @@ sounddevice
 numpy
 faster-whisper
 notion-client
+kokoro-onnx

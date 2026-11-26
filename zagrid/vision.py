@@ -6,6 +6,7 @@ import os
 from datetime import datetime
 
 import anthropic
+import jiter
 from dotenv import load_dotenv
 
 from zagrid.notion import add_task
@@ -13,6 +14,9 @@ from zagrid.notion import add_task
 load_dotenv()  # copies the values in .env into os.environ
 
 MODEL = "claude-opus-5-5"
+# How hard Claude thinks before answering. "low" = the first word arrives
+# sooner, which matters for voice. Try "medium" if answers feel shallow.
+EFFORT = "low"
 USER_NAME = "Rohit"
 
 SYSTEM_PROMPT = f"""You are Zagrid, {USER_NAME}'s voice assistant on Windows.
@@ -99,9 +103,17 @@ class Conversation:
         self.messages = []  # the whole chat so far, resent every turn
         self.client = None
 
-    def send(self, user_text):
-        """Send what the user said.
-        Returns (text_to_say, full_reply, keep_listening)."""
+    def send(self, user_text, on_say=None, on_say_done=None,
+             on_tool_start=None):
+        """Send what the user said. While Claude's reply streams in:
+          on_say(text)     gets each new piece of the spoken part ("say")
+          on_say_done()    is called when "say" is complete
+          on_tool_start()  is called when Claude starts using a tool
+        Returns (text_to_say, full_reply, keep_listening) at the end."""
+        on_say = on_say or (lambda text: None)
+        on_say_done = on_say_done or (lambda: None)
+        on_tool_start = on_tool_start or (lambda: None)
+
         if not os.environ.get("ANTHROPIC_API_KEY"):
             msg = "I don't have an API key yet. Add it to the dot env file."
             return msg, msg, False
@@ -118,20 +130,31 @@ class Conversation:
 
         # Loop because Claude may call the tool, read the result, then reply.
         while True:
-            response = self.client.beta.messages.create(
+            say_reader = _SayReader(on_say, on_say_done)
+            # stream() instead of create(): events arrive while Claude is
+            # still writing, instead of all at once at the end.
+            with self.client.beta.messages.stream(
                 model=MODEL,
                 max_tokens=16000,
                 system=SYSTEM_PROMPT,
                 tools=[NOTION_TOOL],
                 messages=self.messages,
-                output_config={"format": REPLY_FORMAT},
+                output_config={"format": REPLY_FORMAT, "effort": EFFORT},
                 # Later turns reuse the cached screenshot: cheaper and faster.
                 cache_control={"type": "ephemeral"},
                 # If Claude's safety filter wrongly declines, retry on another
                 # model.
                 betas=["server-side-fallback-2026-07-01"],
                 fallbacks="default",
-            )
+            ) as stream:
+                for event in stream:
+                    if event.type == "text":
+                        say_reader.feed(event.text)
+                    elif (event.type == "content_block_start"
+                          and event.content_block.type == "tool_use"):
+                        on_tool_start()
+                response = stream.get_final_message()
+
             if response.stop_reason == "refusal":
                 msg = "Sorry, I can't help with that one."
                 return msg, msg, False
@@ -147,7 +170,9 @@ class Conversation:
                        if b.type == "tool_use"]
             self.messages.append({"role": "user", "content": results})
 
-        text = next(b.text for b in response.content if b.type == "text")
+        # Join all text blocks: if a fallback model took over mid-reply, the
+        # JSON is split across two blocks.
+        text = "".join(b.text for b in response.content if b.type == "text")
         reply = json.loads(text)
         return reply["say"], reply["full_reply"], reply["keep_listening"]
 
@@ -156,6 +181,40 @@ class Conversation:
             data = base64.standard_b64encode(f.read()).decode("utf-8")
         return {"type": "image", "source": {
             "type": "base64", "media_type": "image/png", "data": data}}
+
+
+class _SayReader:
+    """Claude's reply is JSON that arrives in pieces, e.g.
+         {"say": "Done, Ro   ...   hit.", "full_reply": "...
+    This pulls out the "say" text as it grows and passes on only the new
+    part, so speaking can start long before the full reply is finished."""
+
+    def __init__(self, on_say, on_say_done):
+        self.on_say = on_say
+        self.on_say_done = on_say_done
+        self.raw = ""
+        self.sent = 0          # how much of "say" we've passed on already
+        self.finished = False
+
+    def feed(self, piece):
+        if self.finished:
+            return
+        self.raw += piece
+        try:  # jiter can read unfinished JSON ("trailing-strings" mode)
+            data = jiter.from_json(self.raw.encode(),
+                                   partial_mode="trailing-strings")
+        except ValueError:
+            return  # e.g. cut mid-escape; the next piece will fix it
+        if not isinstance(data, dict) or "say" not in data:
+            return
+        say = data["say"]
+        if len(say) > self.sent:
+            self.on_say(say[self.sent:])
+            self.sent = len(say)
+        keys = list(data)
+        if keys.index("say") < len(keys) - 1:
+            self.finished = True  # a later field has started: "say" is done
+            self.on_say_done()
 
 
 def _run_tool(block):

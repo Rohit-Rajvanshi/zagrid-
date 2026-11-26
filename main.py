@@ -10,6 +10,7 @@ import tkinter as tk
 from pynput import keyboard
 
 from zagrid.screenshot import save_screenshot
+from zagrid.speech import load_voice
 from zagrid.transcribe import load_model
 from zagrid.ui import ZagridWindow
 
@@ -37,8 +38,10 @@ def check_for_captures():
 root = tk.Tk()
 root.withdraw()  # hide the empty main window; we only show popups
 
-# Load Whisper in the background now so the first transcription is fast.
+# Load Whisper and the voice in the background now, so the first
+# transcription and the first spoken sentence are fast.
 threading.Thread(target=load_model, daemon=True).start()
+threading.Thread(target=load_voice, daemon=True).start()
 
 hotkeys = keyboard.GlobalHotKeys({"<ctrl>+<alt>+z": on_hotkey})
 hotkeys.start()  # runs on its own thread
