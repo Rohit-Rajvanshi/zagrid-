@@ -27,7 +27,11 @@ A personal assistant for Windows, built step by step as a learning project.
 - **When the user is stuck,** ask guiding questions one at a time instead of giving the answer.
 
 ## Progress
-- [ ] Step 1: hotkey → save a screenshot of the active window to disk (written, awaiting user test)
-- [ ] Step 2: voice popup (tkinter) → Whisper → spoken conversation with Claude (asks follow-up questions, replies via Windows TTS, calls the user Rohit). Written by Claude while user was away; user will review every line. Real Claude call untested: API key still empty in .env
-- [ ] Step 3: Notion tool (zagrid/notion.py, notion-client) + Q&A mode with keep_listening. Written while Rohit was away; untested against real APIs (NOTION_TOKEN and ANTHROPIC_API_KEY empty in .env)
+- [x] Hotkey → active-window screenshot
+- [x] Corner panel (never takes focus) → Whisper → streamed Claude reply spoken by Kokoro, follow-up questions, "You said"/"Reply" viewers
+- [x] Notion tool → Planner → Tasks
+- [x] Sonnet 5.5 + Opus 5.5 advisor (USE_ADVISOR); screenshots shrunk to 1568 px before sending
+- All 7 manual tests passed with real keys on Rohit's PC (2026-11-26)
+- [ ] Rohit reviews every line of the code (written mostly by Claude while he was away)
+- [ ] Push to GitHub (Rohit creates the repo and runs `gh auth login` himself)
 - [ ] Later: wake word "Zagrid". Rohit wants to read about the libraries (Porcupine vs openWakeWord) and build it himself, with Claude reviewing. Don't write it for him.
