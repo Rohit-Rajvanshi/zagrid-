@@ -1,6 +1,7 @@
 """A back-and-forth conversation with Claude about one screenshot.
 Claude can answer questions about the screen, and add tasks to Notion."""
 import base64
+import io
 import json
 import os
 from datetime import datetime
@@ -8,6 +9,7 @@ from datetime import datetime
 import anthropic
 import jiter
 from dotenv import load_dotenv
+from PIL import Image
 
 from zagrid.notion import add_task
 
@@ -28,6 +30,10 @@ else:
 # How hard the answering model thinks. "low" = the first word arrives
 # sooner, which matters for voice. Try "medium" if answers feel shallow.
 EFFORT = "low"
+# Screenshots are shrunk to this many pixels on the longest side before
+# sending: fewer tokens = cheaper and faster. Raise it (e.g. 2000) if Claude
+# misreads small text.
+MAX_IMAGE_SIDE = 1568
 USER_NAME = "Rohit"
 
 SYSTEM_PROMPT = f"""You are Zagrid, {USER_NAME}'s voice assistant on Windows.
@@ -228,8 +234,14 @@ class Conversation:
         return reply["say"], reply["full_reply"], reply["keep_listening"]
 
     def _image_block(self):
-        with open(self.screenshot_path, "rb") as f:
-            data = base64.standard_b64encode(f.read()).decode("utf-8")
+        """The screenshot, shrunk, as an image block for Claude. The file on
+        disk stays full size (the viewer shows that one)."""
+        image = Image.open(self.screenshot_path)
+        # thumbnail() keeps the proportions and never makes it bigger
+        image.thumbnail((MAX_IMAGE_SIDE, MAX_IMAGE_SIDE))
+        buffer = io.BytesIO()  # an in-memory "file"
+        image.save(buffer, format="PNG")
+        data = base64.standard_b64encode(buffer.getvalue()).decode("utf-8")
         return {"type": "image", "source": {
             "type": "base64", "media_type": "image/png", "data": data}}
 
