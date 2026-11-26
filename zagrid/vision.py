@@ -33,20 +33,34 @@ Set keep_listening to true when you asked a question or he may want to follow
 up. Set it to false when the conversation is clearly over: he said thanks,
 got it, cancel, never mind, or a task was added and nothing else is pending.
 
-Everything you "say" is read aloud by a text-to-speech voice: keep it short
-and natural, no markdown, lists, emojis, or URLs."""
+Your reply has two parts:
+- "say" is spoken aloud by a text-to-speech voice. It is ALWAYS 2-3 short,
+  well-phrased sentences, never more: a status update, not the content.
+  Tell him what you did or found and, if there's more, that the full answer
+  is in the reply panel. Examples: "Done, Rohit. I added reply to Sam to your
+  tasks, due Friday." / "That line retries the request up to three times
+  before giving up. I've put the full breakdown in your reply." / "Which
+  email do you mean, the one from Sam or the one from Priya?"
+  No markdown, lists, emojis, or URLs in "say".
+- "full_reply" is your complete answer, shown as text when he clicks the
+  Reply button. Be as thorough as the question needs. Plain text; simple
+  line breaks and "-" bullets are fine. If "say" already covers everything,
+  repeat it here.
+
+"""
 
 # Structured output: Claude's final reply must be exactly this JSON shape,
-# so the code knows what to say and whether to listen again.
+# so the code knows what to say, what to show, and whether to listen again.
 REPLY_FORMAT = {
     "type": "json_schema",
     "schema": {
         "type": "object",
         "properties": {
             "say": {"type": "string"},
+            "full_reply": {"type": "string"},
             "keep_listening": {"type": "boolean"},
         },
-        "required": ["say", "keep_listening"],
+        "required": ["say", "full_reply", "keep_listening"],
         "additionalProperties": False,
     },
 }
@@ -86,9 +100,11 @@ class Conversation:
         self.client = None
 
     def send(self, user_text):
-        """Send what the user said. Returns (text_to_say, keep_listening)."""
+        """Send what the user said.
+        Returns (text_to_say, full_reply, keep_listening)."""
         if not os.environ.get("ANTHROPIC_API_KEY"):
-            return "I don't have an API key yet. Add it to the dot env file.", False
+            msg = "I don't have an API key yet. Add it to the dot env file."
+            return msg, msg, False
         if self.client is None:
             self.client = anthropic.Anthropic()  # reads ANTHROPIC_API_KEY
 
@@ -117,7 +133,8 @@ class Conversation:
                 fallbacks="default",
             )
             if response.stop_reason == "refusal":
-                return "Sorry, I can't help with that one.", False
+                msg = "Sorry, I can't help with that one."
+                return msg, msg, False
 
             # The reply goes back into the history unchanged (it can contain
             # hidden "thinking" blocks the API checks next turn).
@@ -132,7 +149,7 @@ class Conversation:
 
         text = next(b.text for b in response.content if b.type == "text")
         reply = json.loads(text)
-        return reply["say"], reply["keep_listening"]
+        return reply["say"], reply["full_reply"], reply["keep_listening"]
 
     def _image_block(self):
         with open(self.screenshot_path, "rb") as f:

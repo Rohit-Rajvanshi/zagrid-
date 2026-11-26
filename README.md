@@ -5,21 +5,34 @@ A voice-first personal assistant for Windows. Press a hotkey, talk about what's 
 ## What it does
 
 1. **`Ctrl+Alt+Z`** takes a screenshot of the window you're looking at.
-2. A small popup opens with the screenshot and a mic that's **already listening**. You can see your voice as a live waveform.
+2. A small panel appears in the **top-right corner** (like Siri on a Mac) with the mic **already listening** and a live waveform of your voice. It **never takes focus**: you stay in the app you were using, and you can keep typing there.
 3. You speak. It stops recording when you pause, and your speech is turned into text **locally** with Whisper.
-4. The screenshot and your words go to **Claude**, which replies **out loud**.
+4. The screenshot and your words go to **Claude**. Zagrid **says** a short 2–3 sentence status out loud, and the full answer waits behind the **Reply** button.
 5. It's a conversation, not a single command:
    - **Ask about the screen** ("what does this line mean?"). Zagrid explains, then keeps listening for follow-ups.
    - **Be vague.** Zagrid asks one short question at a time until it understands.
    - **"Add this to Notion"**: Zagrid creates a row in the Notion **Planner → Tasks** database, filling in Task, Due, Area, Priority and Notes when they're clear, then says *"Done, Rohit."*
-6. Say "thanks" or "got it", or just stay quiet, and the popup closes.
+6. Say "thanks" or "got it", or just stay quiet, and the panel closes itself.
 
-Popup controls: click the mic to stop recording early or to interrupt Zagrid while it's speaking. `Esc` closes the popup.
+### The panel
+
+```
+┌──────────────────────────────────────────────────────┐
+│ [screenshot]  (◉)  ▁▂▅▇█▇▅▂▁▂▃▆█▇▄▂▁▃▅          ✕    │
+│  thumbnail   orb   LISTENING     [You said] [Reply]  │
+└──────────────────────────────────────────────────────┘
+```
+
+- **Orb:** the mic button. Its color and animation show the state: pink while **listening** (pulses with your voice), violet with a spinning ring while **thinking**, cyan while **speaking**, and a green check when **done**.
+- **Bars:** your real voice while listening, a moving wave while Zagrid speaks, and a ripple while it thinks.
+- **Thumbnail:** click it to see the screenshot full size.
+- **You said / Reply:** open your full transcribed prompt or Zagrid's full answer in a viewer in the center of the screen. Press `Esc` or ✕ to close it.
+- **Tap the orb** to stop recording early, to interrupt Zagrid, or to talk again. Click ✕ to close the panel.
 
 ## How it works
 
 ```
-hotkey ─► screenshot ─► popup ─► mic ─► Whisper (local) ─► Claude (vision + tools)
+hotkey ─► screenshot ─► panel ─► mic ─► Whisper (local) ─► Claude (vision + tools)
                           ▲                                   │
                           └──── listen again ◄── speak reply ◄┘
                                                               │
@@ -28,9 +41,11 @@ hotkey ─► screenshot ─► popup ─► mic ─► Whisper (local) ─► C
 
 | File | Job |
 |---|---|
-| `main.py` | Entry point: registers the hotkey and opens a popup for each capture |
+| `main.py` | Entry point: registers the hotkey and opens a panel for each capture |
 | `zagrid/screenshot.py` | Finds the active window (Windows API via `ctypes`) and saves a PNG |
-| `zagrid/ui.py` | The tkinter popup and the conversation states: listening → transcribing → thinking → speaking |
+| `zagrid/ui.py` | The corner panel (borderless, always on top, never focused): the orb, waveform and buttons, plus the conversation states listening → transcribing → thinking → speaking |
+| `zagrid/viewer.py` | The center viewer for the full prompt, the reply, or the screenshot |
+| `zagrid/theme.py` | Colors per state, color blending, rounded thumbnail and rounded window corners |
 | `zagrid/audio.py` | Records the mic, measures loudness for the waveform, and detects when you stop talking |
 | `zagrid/transcribe.py` | Speech to text with `faster-whisper` (`base.en` model, runs on the CPU) |
 | `zagrid/vision.py` | The conversation with Claude: screenshot, history, structured replies, and the Notion tool loop |
