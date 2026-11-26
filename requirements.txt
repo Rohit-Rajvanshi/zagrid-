@@ -1,0 +1,8 @@
+pynput
+pillow
+anthropic
+python-dotenv
+sounddevice
+numpy
+faster-whisper
+notion-client
