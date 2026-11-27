@@ -249,6 +249,8 @@ class ZagridWindow:
                 speaker.say(sentence)
 
         def on_tool_start(name):  # don't sit in silence while a tool runs
+            if name == "remember":
+                return              # instant, and Claude says "Noted."
             if name == "advisor":
                 speaker.say("Let me think about that one.")
             elif name == "look_at_screen":

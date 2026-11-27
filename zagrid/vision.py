@@ -8,12 +8,14 @@ import os
 import re
 import time
 from datetime import datetime
+from pathlib import Path
 
 import anthropic
 import jiter
 from dotenv import load_dotenv
 from PIL import Image
 
+from zagrid import memory
 from zagrid.costlog import log_usage
 from zagrid.notion import add_task
 
@@ -45,13 +47,30 @@ USER_NAME = "Rohit"
 SCREEN_WORDS = re.compile(r"\b(this|these|here|screen|error|look(ing)?|see(ing)?|"
                           r"showing|page|window|tab|code|line)\b", re.I)
 # Written into logs/usage.jsonl so costs before/after a change can be compared.
-LOG_SETUP = "v2.1-cached-system-and-guess"
+LOG_SETUP = "v3-personality-memory"
+# Zagrid's tone of voice. Plain text, edit it freely (read at every wake-up).
+PERSONALITY_FILE = Path(__file__).parent.parent / "personality.md"
 
 SYSTEM_PROMPT = f"""You are Zagrid, {USER_NAME}'s voice assistant on Windows.
 {USER_NAME} woke you (hotkey or wake word) while using some window, then
 spoke to you. His words were transcribed from speech, so expect small
-transcription mistakes. His first message starts with the time and the
-title of the window he was using.
+transcription mistakes. His first message starts with the time, the
+title of the window he was using, how long since you last talked, and your
+last greeting.
+
+Greeting: start your first "say" of a conversation with a short greeting
+that fits the time of day and how long it's been ("Late one, {USER_NAME}."
+at 3am, "Morning." at 7, "Been a while, {USER_NAME}." after a few days).
+Keep it to a few words, then get on with it. Never reuse your last
+greeting. If you last talked under 10 minutes ago, skip the greeting.
+
+Memory: the end of this prompt lists what you know about {USER_NAME}. When
+he tells you something lasting about himself (preferences, people,
+projects, routines, how he likes things done), save it with the remember
+tool without asking, and mention it in a word or two ("Noted."). Don't save
+one-off details, what's on his screen, or anything secret (passwords, keys,
+codes, bank details). When a fact changes, remove the old one and add the
+new one. If he asks you to forget something, remove it.
 
 You can't see his screen unless you call look_at_screen. Call it only when
 the answer depends on what's on screen: "what's this error?", "what does
@@ -164,6 +183,25 @@ LOOK_TOOL = {
 }
 
 
+REMEMBER_TOOL = {
+    "name": "remember",
+    "description": "Add a lasting fact about Rohit to your memory, or "
+                   "remove one. Facts are short, e.g. 'Prefers dark mode'.",
+    "strict": True,
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "action": {"type": "string", "enum": ["add", "remove"]},
+            "fact": {"type": "string",
+                     "description": "The fact to add, or (roughly) the one "
+                                    "to remove"},
+        },
+        "required": ["action", "fact"],
+        "additionalProperties": False,
+    },
+}
+
+
 # The advisor is a "server tool": Anthropic runs it, not our code.
 ADVISOR_TOOL = {
     "type": "advisor_20260301",
@@ -177,7 +215,7 @@ ADVISOR_TOOL = {
 def _request_settings():
     """The parts of the API request that differ between the two setups."""
     settings = {
-        "tools": [NOTION_TOOL, LOOK_TOOL],
+        "tools": [NOTION_TOOL, LOOK_TOOL, REMEMBER_TOOL],
         # If the safety filter wrongly declines, retry on another model.
         "betas": ["server-side-fallback-2026-07-01"],
         "fallbacks": "default",
@@ -199,6 +237,19 @@ class Conversation:
         self.client = None
         self.id = datetime.now().strftime("%Y%m%d-%H%M%S")  # for the cost log
         self.turn = 0
+        # Read once per conversation: changing the system prompt mid-way
+        # would throw away the cache. Two cache breakpoints, so a memory
+        # change doesn't make the (bigger) part before it uncached.
+        personality = re.sub(r"<!--.*?-->", "",  # drop the editing notes
+                             PERSONALITY_FILE.read_text(encoding="utf-8"),
+                             flags=re.S)
+        self.system = [
+            {"type": "text", "text": SYSTEM_PROMPT + "\n" + personality,
+             "cache_control": {"type": "ephemeral"}},
+            {"type": "text", "text": "What you know about him (memory):\n"
+                                     + memory.memory_text(),
+             "cache_control": {"type": "ephemeral"}},
+        ]
 
     def send(self, user_text, on_say=None, on_say_done=None,
              on_tool_start=None):
@@ -219,10 +270,16 @@ class Conversation:
         if self.client is None:
             self.client = anthropic.Anthropic()  # reads ANTHROPIC_API_KEY
 
-        if not self.messages:  # first turn: the date and the window's title
+        if not self.messages:  # first turn: time, window, greeting context
             today = datetime.now().strftime("%A %Y-%m-%d, %H:%M")
             window = self.window_title or "unknown"
-            content = f"(Now: {today}. Window: {window})\n{user_text}"
+            state = memory.load_state()
+            since = memory.time_since(state.get("last_used"))
+            last = state.get("last_greeting", "none")
+            memory.save_state(last_used=datetime.now().isoformat())
+            content = (f"(Now: {today}. Window: {window}. Last talked: "
+                       f"{since}. Your last greeting: \"{last}\")\n"
+                       f"{user_text}")
         else:
             content = user_text
         if not self.looked and SCREEN_WORDS.search(user_text):
@@ -244,11 +301,10 @@ class Conversation:
             with self.client.beta.messages.stream(
                 model=MODEL,
                 max_tokens=16000,
-                # A cache breakpoint right after tools + system prompt: that
-                # part is the same in every conversation, so a new one reads
-                # it from the cache instead of paying to write it again.
-                system=[{"type": "text", "text": SYSTEM_PROMPT,
-                         "cache_control": {"type": "ephemeral"}}],
+                # Cache breakpoints after the system prompt + personality and
+                # after the memory: that part is the same in every
+                # conversation, so a new one reads it from the cache.
+                system=self.system,
                 messages=self.messages,
                 output_config={"format": REPLY_FORMAT, "effort": EFFORT},
                 # Later turns reuse the cached screenshot: cheaper and faster.
@@ -293,6 +349,9 @@ class Conversation:
         # JSON is split across two blocks.
         text = "".join(b.text for b in response.content if b.type == "text")
         reply = json.loads(text)
+        if self.turn == 1:  # remember the greeting, so the next one differs
+            first = re.split(r"(?<=[.!?])\s", reply["say"].strip())[0]
+            memory.save_state(last_greeting=first)
         return reply["say"], reply["full_reply"], reply["keep_listening"]
 
     def look(self, target):
@@ -350,7 +409,10 @@ class _SayReader:
 def _run_tool(block, look):
     """Run the tool Claude asked for and package the result for Claude."""
     try:
-        if block.name == "look_at_screen":
+        if block.name == "remember":
+            content = memory.remember(**block.input)
+            print(f"Memory ({block.input['action']}): {content}")
+        elif block.name == "look_at_screen":
             path = look(block.input["target"])
             content = [_image_block(path),
                        {"type": "text", "text": "Screenshot taken."}]

@@ -4,3 +4,5 @@ screenshots/
 __pycache__/
 models/
 logs/
+memory.md
+state.json

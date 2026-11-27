@@ -30,6 +30,9 @@ Press a hotkey, ask about whatever you're looking at, and hear the answer, witho
 - **Holds a conversation.** It asks one question when you're vague, answers follow-ups, and ends when you say "got it" or just stay quiet.
 - **Adds tasks to Notion.** "Add this to Notion" creates a row with title, due date, area, priority and notes.
 - **Stays out of your way.** A small panel in the top-right corner, like Siri on a Mac, that **never takes focus**. Keep typing in your app while it talks.
+- **A chill friend, not a robot.** Its personality lives in `personality.md`: relaxed, warm, light jokes, honest when it doesn't know. Edit it any time.
+- **Remembers you.** Tell it something lasting ("I study DSA in the evenings") and it saves it to `memory.md` by itself and says "Noted." Secrets (passwords, keys, card numbers) are never stored.
+- **Greets you like a person.** "Late one, Rohit." at 3am, "Morning." at 7. It depends on the time and how long since you last talked, and never repeats itself back to back.
 - **Smart about cost.** Sonnet answers, and only consults Opus when a question is genuinely hard.
 
 ## The panel
@@ -73,10 +76,11 @@ flowchart LR
 1. **Wake.** Zagrid notes which window you were using (Windows API via `ctypes`) and grabs a picture of it right away, before the panel can cover anything. The picture stays on your PC unless Claude asks for it.
 2. **Listen.** `sounddevice` records the mic, measures loudness for the waveform, and detects when you stop talking.
 3. **Transcribe.** `faster-whisper` turns speech into text **on your PC**.
-4. **Think.** Your words, the time and the window's title go to **Claude Sonnet 5.5** as text. Claude replies in a fixed JSON shape (`say`, `full_reply`, `keep_listening`) and can call three tools:
+4. **Think.** Your words, the time and the window's title go to **Claude Sonnet 5.5** as text. Claude replies in a fixed JSON shape (`say`, `full_reply`, `keep_listening`) and can call four tools:
    - `look_at_screen`: the window you were using (or its whole monitor), shrunk to 1568 px. The first look reuses the wake-up picture; later looks are fresh, with the panel hidden for a moment.
      If your words clearly point at the screen ("this", "here", "error", "look"...), the screenshot goes along with the first message, which saves a round trip.
    - `add_notion_task`, run by Zagrid's own code
+   - `remember`: add or remove a line in `memory.md` (no duplicates, no secrets, at most 40 lines)
    - the **advisor**, an API feature where Sonnet asks Opus 5.5 for help on hard questions
 5. **Speak.** As the reply streams in, the `say` text is cut into sentences. **Kokoro** speaks each one while the next is being made, so there are no gaps.
 6. **Repeat** if Claude asked a question or you might follow up. Otherwise the panel closes.
@@ -130,9 +134,12 @@ The first run downloads the Whisper model (~140 MB). Whisper and the voice then 
 | `EFFORT` | `zagrid/vision.py` | `"low"` | How hard Claude thinks. Lower means the first word arrives sooner. |
 | `MAX_IMAGE_SIDE` | `zagrid/vision.py` | `1568` | Screenshot size sent to Claude. Raise it if small text is misread. |
 | `USER_NAME` | `zagrid/vision.py` | `"Rohit"` | What Zagrid calls you |
-| `LOG_SETUP` | `zagrid/vision.py` | `"v2.1-cached-system-and-guess"` | Label written to the cost log, to compare versions |
+| Personality | `personality.md` | chill friend | Zagrid's tone of voice, in plain words. Read every time it wakes up |
+| Memory | `memory.md` | empty | What Zagrid knows about you. It edits this itself; you can too. See `memory.example.md` |
+| `LOG_SETUP` | `zagrid/vision.py` | `"v3-personality-memory"` | Label written to the cost log, to compare versions |
 | `VOICE` | `zagrid/speech.py` | `"af_heart"` | Kokoro voice. Others include `am_michael`, `bf_emma` and `bm_george`. |
 | `SILENCE_AFTER_SPEECH` | `zagrid/audio.py` | `1.5` s | How long a pause ends your turn |
+| `MIC` | `zagrid/audio.py` | `"fifine MME"` | Which mic to use (part of its name). `None` = Windows default |
 
 ## Cost
 
@@ -160,18 +167,22 @@ These are estimates. Check the real numbers under **Usage** in the Anthropic con
 
 - **On your PC:** speech-to-text and the voice run locally, and your audio never leaves your machine.
 - **Sent to Anthropic:** the transcribed text and the title of the window you were using. A screenshot is sent only when Claude decides it needs to look.
-- **Saved:** screenshots Claude looked at go to `screenshots\`, and the cost log to `logs\`. Both are git-ignored. Clear them whenever you like.
+- **Saved:** screenshots Claude looked at go to `screenshots\`, the cost log to `logs\`, what Zagrid remembers about you to `memory.md`, and when you last talked to `state.json`. All are git-ignored. Clear them whenever you like.
+- **Memory is sent to Anthropic** with every request, as part of the system prompt, so Claude knows it.
 
 ## Project structure
 
 ```
 zagrid/
 ├── main.py             # hotkey + startup (warms up Whisper and the voice)
+├── personality.md      # Zagrid's tone of voice (edit freely)
+├── memory.example.md   # what memory.md looks like
 └── zagrid/
     ├── screenshot.py   # window / monitor capture (Windows API via ctypes)
     ├── audio.py        # mic recording, loudness, end-of-speech detection
     ├── transcribe.py   # speech → text (faster-whisper, local)
     ├── vision.py       # Claude: streaming, tools, advisor, prompts
+    ├── memory.py       # memory.md (facts about you) + state.json (last talk, greeting)
     ├── costlog.py      # tokens + rough cost per API call → logs/usage.jsonl
     ├── wakeword.py     # "Alexa" wake word (openWakeWord, local)
     ├── notion.py       # add a row to the Tasks database
