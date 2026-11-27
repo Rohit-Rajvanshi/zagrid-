@@ -4,6 +4,8 @@ import threading
 import sounddevice as sd
 from openwakeword.model import Model
 
+from zagrid.audio import mic_device
+
 # A ready-made word that ships with openWakeWord. Swap for our own
 # "Zagrid" model later.
 WAKE_WORD = "alexa"
@@ -27,7 +29,7 @@ class WakeWordListener:
                             inference_framework="onnx")
         self._stream = sd.InputStream(
             samplerate=SAMPLE_RATE, channels=1, dtype="int16",
-            blocksize=FRAME, callback=self._on_audio,
+            blocksize=FRAME, callback=self._on_audio, device=mic_device(),
         )
 
     def start(self):

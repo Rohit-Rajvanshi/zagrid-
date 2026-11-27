@@ -10,6 +10,21 @@ SPEECH_LEVEL = 0.015      # loudness above this counts as "talking"
 SILENCE_AFTER_SPEECH = 1.5  # seconds of quiet that mean "I'm done"
 GIVE_UP_IF_SILENT = 8.0   # seconds to wait if the user never speaks
 MAX_SECONDS = 30.0
+# Which microphone to use: part of its name (list them with
+# `python -m sounddevice`), plus "MME" so Windows converts its audio to the
+# 16 kHz we ask for. None = the Windows default mic.
+MIC = "fifine MME"
+
+
+def mic_device():
+    """MIC if it's plugged in, otherwise the Windows default."""
+    if MIC:
+        try:
+            sd.query_devices(MIC, "input")
+            return MIC
+        except ValueError:
+            print(f"Mic '{MIC}' not found, using the Windows default.")
+    return None
 
 
 class Recorder:
@@ -26,7 +41,7 @@ class Recorder:
     def start(self):
         self._stream = sd.InputStream(
             samplerate=SAMPLE_RATE, channels=1, dtype="float32",
-            blocksize=BLOCK, callback=self._on_audio,
+            blocksize=BLOCK, callback=self._on_audio, device=mic_device(),
         )
         self._stream.start()
 
