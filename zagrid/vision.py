@@ -17,7 +17,7 @@ from PIL import Image
 
 from zagrid import actions, memory, reminders
 from zagrid.costlog import log_usage
-from zagrid.notion import add_task
+from zagrid.notion import add_task, complete_task, list_tasks
 
 load_dotenv()  # copies the values in .env into os.environ
 
@@ -49,7 +49,7 @@ SCREEN_WORDS = re.compile(r"\b(this|these|here|screen|error|look(ing)?|see(ing)?
 # ...unless he's talking about what he copied: that's the clipboard.
 CLIPBOARD_WORDS = re.compile(r"\b(copied|clipboard)\b", re.I)
 # Written into logs/usage.jsonl so costs before/after a change can be compared.
-LOG_SETUP = "v4-quick-tools"
+LOG_SETUP = "v5-notion-tasks"
 # Zagrid's tone of voice. Plain text, edit it freely (read at every wake-up).
 PERSONALITY_FILE = Path(__file__).parent.parent / "personality.md"
 
@@ -73,6 +73,13 @@ tool without asking, and mention it in a word or two ("Noted."). Don't save
 one-off details, what's on his screen, or anything secret (passwords, keys,
 codes, bank details). When a fact changes, remove the old one and add the
 new one. If he asks you to forget something, remove it.
+
+Notion: "what's on today?" or "what's my plan?" is a briefing: call
+list_tasks with today_and_overdue, then say how many there are and the one
+or two that matter most (overdue and high priority first); put the full
+list in full_reply. "What's left this week?" uses this_week. To mark a task
+done, call complete_task with the words he used for it, no confirmation
+needed; if it says several match, ask him which one (ONE short question).
 
 Quick actions: you can open apps and websites, search sites, control media
 and volume, read his clipboard, and set reminders. Just do them, no
@@ -289,6 +296,39 @@ REMINDER_TOOL = {
 }
 
 
+LIST_TASKS_TOOL = {
+    "name": "list_tasks",
+    "description": "List Rohit's open (not Done) Notion tasks. today: due "
+                   "today. overdue: due before today. today_and_overdue: "
+                   "both (for briefings). this_week: due by Sunday, overdue "
+                   "included. all_open: everything not done, with or "
+                   "without a due date.",
+    "strict": True,
+    "input_schema": {
+        "type": "object",
+        "properties": {"when": {"type": "string", "enum": [
+            "today", "overdue", "today_and_overdue", "this_week",
+            "all_open"]}},
+        "required": ["when"],
+        "additionalProperties": False,
+    },
+}
+
+COMPLETE_TASK_TOOL = {
+    "name": "complete_task",
+    "description": "Mark one open Notion task as Done. task: the words he "
+                   "used for it (closest title wins). If several match "
+                   "equally, nothing changes and you get the candidates.",
+    "strict": True,
+    "input_schema": {
+        "type": "object",
+        "properties": {"task": {"type": "string"}},
+        "required": ["task"],
+        "additionalProperties": False,
+    },
+}
+
+
 # The advisor is a "server tool": Anthropic runs it, not our code.
 ADVISOR_TOOL = {
     "type": "advisor_20260301",
@@ -302,8 +342,9 @@ ADVISOR_TOOL = {
 def _request_settings():
     """The parts of the API request that differ between the two setups."""
     settings = {
-        "tools": [NOTION_TOOL, LOOK_TOOL, REMEMBER_TOOL, OPEN_APP_TOOL,
-                  OPEN_WEB_TOOL, MEDIA_TOOL, CLIPBOARD_TOOL, REMINDER_TOOL],
+        "tools": [NOTION_TOOL, LIST_TASKS_TOOL, COMPLETE_TASK_TOOL,
+                  LOOK_TOOL, REMEMBER_TOOL, OPEN_APP_TOOL, OPEN_WEB_TOOL,
+                  MEDIA_TOOL, CLIPBOARD_TOOL, REMINDER_TOOL],
         # If the safety filter wrongly declines, retry on another model.
         "betas": ["server-side-fallback-2026-07-01"],
         "fallbacks": "default",
@@ -501,10 +542,12 @@ def _run_tool(block, look):
         quick = {"open_app": actions.open_app, "open_web": actions.open_web,
                  "media_control": actions.media,
                  "read_clipboard": actions.read_clipboard,
-                 "reminder": reminders.reminder_tool}
+                 "reminder": reminders.reminder_tool,
+                 "list_tasks": list_tasks, "complete_task": complete_task}
         if block.name in quick:
             content = quick[block.name](**block.input)
-            print(f"{block.name}: {content[:200]}")
+            # ascii(): the Windows console can choke on emoji in titles
+            print(f"{block.name}: {ascii(content[:200])}")
         elif block.name == "remember":
             content = memory.remember(**block.input)
             print(f"Memory ({block.input['action']}): {content}")

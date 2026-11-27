@@ -28,7 +28,7 @@ Press a hotkey, ask about whatever you're looking at, and hear the answer, witho
 - **Voice first.** The mic is already listening when the panel appears, and it stops by itself when you pause.
 - **Talks back naturally and quickly.** Replies are **streamed**: Zagrid starts speaking at the first finished sentence, in a natural local voice.
 - **Holds a conversation.** It asks one question when you're vague, answers follow-ups, and ends when you say "got it" or just stay quiet.
-- **Adds tasks to Notion.** "Add this to Notion" creates a row with title, due date, area, priority and notes.
+- **Runs your Notion task list.** "Add this to Notion" creates a row with title, due date, area, priority and notes. "What's on today?" gives a quick briefing of today's and overdue tasks. "What's left this week?" lists them. "Mark the Docker task done" finds the closest match and ticks it off, asking first if two tasks fit.
 - **Stays out of your way.** A small panel in the top-right corner, like Siri on a Mac, that **never takes focus**. Keep typing in your app while it talks.
 - **A chill friend, not a robot.** Its personality lives in `personality.md`: relaxed, warm, light jokes, honest when it doesn't know. Edit it any time.
 - **Remembers you.** Tell it something lasting ("I study DSA in the evenings") and it saves it to `memory.md` by itself and says "Noted." Secrets (passwords, keys, card numbers) are never stored.
@@ -80,7 +80,7 @@ flowchart LR
 4. **Think.** Your words, the time and the window's title go to **Claude Sonnet 5.5** as text. Claude replies in a fixed JSON shape (`say`, `full_reply`, `keep_listening`) and can call these tools:
    - `look_at_screen`: the window you were using (or its whole monitor), shrunk to 1568 px. The first look reuses the wake-up picture; later looks are fresh, with the panel hidden for a moment.
      If your words clearly point at the screen ("this", "here", "error", "look"...), the screenshot goes along with the first message, which saves a round trip.
-   - `add_notion_task`, run by Zagrid's own code
+   - `add_notion_task`, `list_tasks` (today / overdue / this week / all open) and `complete_task` (closest title → Status **Done**), run by Zagrid's own code
    - `remember`: add or remove a line in `memory.md` (no duplicates, no secrets, at most 40 lines)
    - `open_app` (names from `apps.json`, then your Start menu), `open_web` (an address, or a Google / YouTube / GitHub / Wikipedia / Maps search)
    - `media_control`: play/pause, next, previous, volume, mute (the media keys, via pynput)
@@ -113,7 +113,7 @@ curl -L -o models\voices-v1.0.bin https://github.com/thewh1teagle/kokoro-onnx/re
 |---|---|
 | `ANTHROPIC_API_KEY` | [console.anthropic.com](https://console.anthropic.com) → API Keys. Setting a monthly spend limit there is a good idea. |
 | `NOTION_TOKEN` | [notion.so/profile/integrations](https://www.notion.so/profile/integrations) → **New integration**. Then open the page holding your Tasks database → **•••** → **Connections** → add the integration. |
-| `NOTION_TASKS_DATA_SOURCE_ID` | The data source ID of your Tasks database. It needs the columns **Task** (title), **Due** (date), **Area** (select), **Priority** (select: 🔴 High / 🟡 Medium / 🟢 Low), **Status** (status) and **Notes** (text). |
+| `NOTION_TASKS_DATA_SOURCE_ID` | The data source ID of your Tasks database. It needs the columns **Task** (title), **Due** (date), **Area** (select), **Priority** (select: 🔴 High / 🟡 Medium / 🟢 Low), **Status** (status: To do / Doing / **Done**) and **Notes** (text). |
 
 `.env` is git-ignored, so your keys never get committed.
 
@@ -143,7 +143,7 @@ The first run downloads the Whisper model (~140 MB). Whisper and the voice then 
 | Apps | `apps.json` | Spotify, GitHub, Gmail... | Your names for apps and sites → what to open (a program, path, URL or app link like `spotify:`) |
 | `WAKE_WORD` / `THRESHOLD` | `zagrid/wakeword.py` | `"alexa"` / `0.5` | The openWakeWord model (swap in a custom one later) and how sure it must be |
 | Memory | `memory.md` | empty | What Zagrid knows about you. It edits this itself; you can too. See `memory.example.md` |
-| `LOG_SETUP` | `zagrid/vision.py` | `"v4-quick-tools"` | Label written to the cost log, to compare versions |
+| `LOG_SETUP` | `zagrid/vision.py` | `"v5-notion-tasks"` | Label written to the cost log, to compare versions |
 | `VOICE` | `zagrid/speech.py` | `"af_heart"` | Kokoro voice. Others include `am_michael`, `bf_emma` and `bm_george`. |
 | `SILENCE_AFTER_SPEECH` | `zagrid/audio.py` | `1.5` s | How long a pause ends your turn |
 | `MIC` | `zagrid/audio.py` | `"fifine MME"` | Which mic to use (part of its name). `None` = Windows default |
@@ -196,7 +196,7 @@ zagrid/
     ├── reminders.py    # reminders: reminders.json + a checker thread
     ├── costlog.py      # tokens + rough cost per API call → logs/usage.jsonl
     ├── wakeword.py     # "Alexa" wake word (openWakeWord, local)
-    ├── notion.py       # add a row to the Tasks database
+    ├── notion.py       # Tasks database: add, list, mark done
     ├── sentences.py    # cut streaming text into sentences
     ├── speech.py       # text → speech (Kokoro, local), gapless playback
     ├── ui.py           # the corner panel: orb, waveform, states
@@ -209,7 +209,8 @@ zagrid/
 - [x] Wake word (**"Alexa"** for now; a custom "Zagrid" model later)
 - [ ] Tray icon, and start with Windows
 - [x] Quick tools: open apps/sites, media, clipboard, reminders
-- [ ] More tools: "what's on my plate today?", mark tasks done, calendar
+- [x] Notion: daily briefing, list and complete tasks
+- [ ] Calendar
 - [x] Cost log
 - [ ] Automatic screenshot cleanup
 
