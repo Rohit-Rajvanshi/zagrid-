@@ -1,65 +1,34 @@
 """Zagrid entry point.
 
-Press Ctrl+Alt+Z (or say "Alexa"): it opens the Zagrid popup, listens to
+Press Ctrl+Alt+Z (or say "Alexa"): it opens the Zagrid panel, listens to
 what you say, and asks Claude. Claude looks at the window you were using
 only if it needs to.
 """
-import queue
+import os
+import signal
 import threading
-import tkinter as tk
 
+import webview
 from pynput import keyboard
 
 from zagrid import reminders
+from zagrid.panel import Panel
 from zagrid.screenshot import ScreenContext
 from zagrid.speech import Speaker, load_voice
 from zagrid.transcribe import load_model
-from zagrid.ui import ZagridWindow
 from zagrid.vision import USER_NAME
 from zagrid.wakeword import WakeWordListener
 
-# tkinter only works from the main thread, but the hotkey fires on pynput's
-# thread. So the hotkey just drops what was on screen into this queue, and
-# the main thread checks the queue 10 times a second.
-captures = queue.Queue()
-
 
 def on_hotkey():
-    # Note the window right away, before our own popup covers it. The
+    """Hotkey or wake word. Runs on pynput's / the mic's thread."""
+    if panel.active:
+        return  # a conversation is already going on
+    # Note the window right away, before our own panel covers it. The
     # picture stays on this PC unless Claude asks to look.
     screen = ScreenContext()
     print(f"Woke up in: {screen.title or 'unknown window'}")
-    captures.put(screen)
-
-
-def check_for_captures():
-    while not captures.empty():
-        window = ZagridWindow(root, captures.get())
-        # Stop listening for the wake word while we talk (so Zagrid can't
-        # wake itself up), and start again once the popup is gone.
-        wake.paused.set()
-        window.win.bind(
-            "<Destroy>",
-            lambda e, w=window.win: e.widget is w and wake.paused.clear(),
-        )
-    # Re-scheduling every 100ms also gives Python a chance to notice Ctrl+C.
-    root.after(100, check_for_captures)
-
-
-root = tk.Tk()
-root.withdraw()  # hide the empty main window; we only show popups
-
-# Load Whisper and the voice in the background now, so the first
-# transcription and the first spoken sentence are fast.
-threading.Thread(target=load_model, daemon=True).start()
-threading.Thread(target=load_voice, daemon=True).start()
-
-hotkeys = keyboard.GlobalHotKeys({"<ctrl>+<alt>+z": on_hotkey})
-hotkeys.start()  # runs on its own thread
-
-# The wake word does exactly what the hotkey does.
-wake = WakeWordListener(on_hotkey)
-wake.start()  # sounddevice runs it on its own thread
+    panel.start(screen)
 
 
 def speak_reminder(message, missed):
@@ -77,13 +46,30 @@ def speak_reminder(message, missed):
         wake.paused.clear()
 
 
-# Reminders wait while a conversation is going on (the wake word is paused
-# then), so two voices never talk over each other.
-reminders.start(speak_reminder, busy=wake.paused.is_set)
+def started():
+    """Runs once the window system is up (on its own thread)."""
+    panel.setup()
+    hotkeys.start()   # runs on its own thread
+    wake.start()      # sounddevice runs it on its own thread
+    # Reminders wait while a conversation is going on (the wake word is
+    # paused then), so two voices never talk over each other.
+    reminders.start(speak_reminder, busy=wake.paused.is_set)
+    print('Zagrid running. Press Ctrl+Alt+Z or say "Alexa", '
+          'Ctrl+C here to quit.')
 
-print('Zagrid running. Press Ctrl+Alt+Z or say "Alexa", Ctrl+C here to quit.')
-check_for_captures()
-try:
-    root.mainloop()
-except KeyboardInterrupt:
-    pass
+
+# Load Whisper and the voice in the background now, so the first
+# transcription and the first spoken sentence are fast.
+threading.Thread(target=load_model, daemon=True).start()
+threading.Thread(target=load_voice, daemon=True).start()
+
+hotkeys = keyboard.GlobalHotKeys({"<ctrl>+<alt>+z": on_hotkey})
+# The wake word does exactly what the hotkey does. It's paused while a
+# conversation is on, so Zagrid can't wake itself up.
+wake = WakeWordListener(on_hotkey)
+panel = Panel(on_open=wake.paused.set, on_close=wake.paused.clear)
+
+# The window system has to own the main thread, and doesn't pass Ctrl+C on
+# by itself, so quit the whole program straight away on Ctrl+C.
+signal.signal(signal.SIGINT, lambda *args: os._exit(0))
+webview.start(started)

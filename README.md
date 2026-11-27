@@ -29,7 +29,7 @@ Press a hotkey, ask about whatever you're looking at, and hear the answer, witho
 - **Talks back naturally and quickly.** Replies are **streamed**: Zagrid starts speaking at the first finished sentence, in a natural local voice.
 - **Holds a conversation.** It asks one question when you're vague, answers follow-ups, and ends when you say "got it" or just stay quiet.
 - **Runs your Notion task list.** "Add this to Notion" creates a row with title, due date, area, priority and notes. "What's on today?" gives a quick briefing of today's and overdue tasks. "What's left this week?" lists them. "Mark the Docker task done" finds the closest match and ticks it off, asking first if two tasks fit.
-- **Stays out of your way.** A small panel in the top-right corner, like Siri on a Mac, that **never takes focus**. Keep typing in your app while it talks.
+- **Stays out of your way.** A small panel in the top-right corner that **never takes focus**. Keep typing in your app while it talks, with live subtitles of what it says.
 - **A chill friend, not a robot.** Its personality lives in `personality.md`: relaxed, warm, light jokes, honest when it doesn't know. Edit it any time.
 - **Remembers you.** Tell it something lasting ("I study DSA in the evenings") and it saves it to `memory.md` by itself and says "Noted." Secrets (passwords, keys, card numbers) are never stored.
 - **Greets you like a person.** "Late one, Rohit." at 3am, "Morning." at 7. It depends on the time and how long since you last talked, and never repeats itself back to back.
@@ -39,23 +39,29 @@ Press a hotkey, ask about whatever you're looking at, and hear the answer, witho
 ## The panel
 
 ```
-┌──────────────────────────────────────────────────────┐
-│ [screenshot]  (◉)  ▁▂▅▇█▇▅▂▁▂▃▆█▇▄▂▁▃▅          ✕    │
-│  thumbnail   orb   LISTENING     [You said] [Reply]  │
-└──────────────────────────────────────────────────────┘
+╭───────────────────────────────────────────────╮
+│  ◍◍◍   Speaking                       [img] ✕ │
+│ ◍orb◍  …the study centre call is the big one  │
+│  ◍◍◍   You said    Reply                      │
+╰───────────────────────────────────────────────╯
 ```
+
+A small window in the top-right corner, drawn with HTML and CSS in Edge WebView2 (pywebview). It **never takes focus**, so you keep typing in your app while Zagrid talks. The caption shows what you said, then Zagrid's words as they're spoken.
 
 | The orb | Means |
 |---|---|
-| 🩷 Pink glow that pulses with your voice | **Listening** |
-| 💜 Violet with a spinning ring | **Thinking** |
-| 🩵 Cyan that moves with Zagrid's voice | **Speaking** |
-| 💚 Green check | **Done**. The panel closes itself. |
+| Apricot blob, its edge moving with your voice | **Listening** |
+| Lilac, with a thin arc circling it | **Thinking** (or transcribing) |
+| Amber, with a sweeping ring | **Looking at your screen** |
+| Mint, moving with Zagrid's voice | **Speaking** |
+| Sage, settling into a check | **Done**. The panel hides itself after 3 seconds. |
+| Coral | **Something went wrong**. Details are under Reply. |
 
 - **Tap the orb** to stop recording early, interrupt Zagrid, or talk again.
 - **Spoken replies are 2–3 sentences.** The full answer sits behind **Reply**.
 - **The thumbnail** appears once Claude has looked at your screen.
 - **Click the thumbnail, You said, or Reply** to open it in a viewer in the centre of the screen. `Esc` closes it.
+- With **reduced motion** turned on in Windows, the orb only changes colour and brightness: no wobbling or circling.
 
 ## How it works
 
@@ -92,7 +98,7 @@ flowchart LR
 
 ## Setup
 
-**Requirements:** Windows 10/11, Python 3.13 or newer, a microphone, an [Anthropic API key](https://console.anthropic.com), and (for tasks) a Notion workspace.
+**Requirements:** Windows 10/11 (with the Edge WebView2 runtime, which Windows 11 already has), Python 3.13 or newer, a microphone, an [Anthropic API key](https://console.anthropic.com), and (for tasks) a Notion workspace.
 
 ```powershell
 git clone https://github.com/Rohit-Rajvanshi/zagrid-.git zagrid
@@ -125,7 +131,7 @@ Also allow mic access: **Settings → Privacy & security → Microphone → Let 
 .venv\Scripts\python.exe main.py
 ```
 
-Click any window, press **`Ctrl+Alt+Z`**, and talk. Press `Ctrl+C` in the terminal to quit.
+Click any window, press **`Ctrl+Alt+Z`** (or say "Alexa"), and talk. Press `Ctrl+C` in the terminal to quit.
 
 The first run downloads the Whisper model (~140 MB). Whisper and the voice then warm up in the background, which takes a few seconds.
 
@@ -199,9 +205,10 @@ zagrid/
     ├── notion.py       # Tasks database: add, list, mark done
     ├── sentences.py    # cut streaming text into sentences
     ├── speech.py       # text → speech (Kokoro, local), gapless playback
-    ├── ui.py           # the corner panel: orb, waveform, states
-    ├── viewer.py       # centre viewer for prompt, reply, screenshot
-    └── theme.py        # colours and drawing helpers
+    ├── panel.py        # the corner panel + centre viewer: states, conversation loop
+    └── web/
+        ├── panel.html  # how the panel looks: the orb, captions, buttons
+        └── viewer.html # the full reply / what you said / screenshot
 ```
 
 ## Roadmap
@@ -216,6 +223,6 @@ zagrid/
 
 ## Built with
 
-[Claude API](https://docs.claude.com) · [faster-whisper](https://github.com/SYSTRAN/faster-whisper) · [Kokoro](https://github.com/thewh1teagle/kokoro-onnx) · [notion-client](https://github.com/ramnes/notion-sdk-py) · [openWakeWord](https://github.com/dscripka/openWakeWord) · [pynput](https://github.com/moses-palmer/pynput) · [sounddevice](https://github.com/spatialaudio/python-sounddevice) · [Pillow](https://python-pillow.org) · tkinter
+[Claude API](https://docs.claude.com) · [faster-whisper](https://github.com/SYSTRAN/faster-whisper) · [Kokoro](https://github.com/thewh1teagle/kokoro-onnx) · [notion-client](https://github.com/ramnes/notion-sdk-py) · [openWakeWord](https://github.com/dscripka/openWakeWord) · [pynput](https://github.com/moses-palmer/pynput) · [sounddevice](https://github.com/spatialaudio/python-sounddevice) · [Pillow](https://python-pillow.org) · [pywebview](https://pywebview.flowrl.com)
 
 <div align="center"><sub>Built step by step as a learning project, with Claude Code.</sub></div>

@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Zagrid</title>
+<style>
+  :root {
+    --night: #1C1727;      /* panel background */
+    --raised: #28212F;     /* buttons, hover */
+    --line: #3A3145;       /* hairline edge */
+    --text: #EEE7F3;
+    --muted: #9D93AD;
+    --faint: #5E5570;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body {
+    height: 100%; background: var(--night); color: var(--text);
+    font: 13px/1.35 "Segoe UI Variable Text", "Segoe UI", sans-serif;
+    overflow: hidden; user-select: none; cursor: default;
+  }
+  .panel {
+    height: 100%; display: grid; align-items: center;
+    grid-template-columns: 76px 1fr auto;
+    padding: 0 10px 0 6px; border: 1px solid var(--line); border-radius: 14px;
+    opacity: 0; transform: translateX(14px);
+    transition: opacity .22s ease-out, transform .32s cubic-bezier(.2,.8,.2,1);
+  }
+  .panel.shown { opacity: 1; transform: none; }
+
+  #orb { width: 72px; height: 72px; cursor: pointer; border-radius: 50%; }
+  #orb:focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; }
+
+  .words { min-width: 0; padding-left: 4px; }
+  .status {
+    font-family: Bahnschrift, "Segoe UI", sans-serif;
+    font-stretch: semi-condensed; font-weight: 600;
+    font-size: 17px; letter-spacing: .01em; line-height: 1.1;
+    transition: color .4s;
+  }
+  .caption {
+    margin-top: 3px; color: var(--muted); white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; direction: ltr;
+  }
+  .caption.live { color: var(--text); }
+  .actions { margin-top: 6px; display: flex; gap: 4px; }
+  .actions button {
+    font: inherit; font-size: 12px; color: var(--muted);
+    background: none; border: 0; border-radius: 7px; padding: 2px 8px;
+    margin-left: -8px; margin-right: 8px; cursor: pointer;
+  }
+  .actions button:hover:not(:disabled) { background: var(--raised); color: var(--text); }
+  .actions button:disabled { color: var(--faint); cursor: default; }
+  button:focus-visible { outline: 2px solid var(--muted); outline-offset: 1px; }
+
+  .side { display: flex; align-items: flex-start; gap: 8px; align-self: stretch; padding-top: 10px; }
+  #thumb {
+    width: 64px; height: 44px; object-fit: cover; object-position: top left;
+    border-radius: 7px; border: 1px solid var(--line); cursor: pointer;
+    margin-top: 14px; display: none;
+  }
+  #thumb.has { display: block; }
+  #close {
+    width: 22px; height: 22px; border: 0; border-radius: 6px; background: none;
+    color: var(--faint); font-size: 15px; line-height: 1; cursor: pointer;
+  }
+  #close:hover { background: var(--raised); color: var(--text); }
+</style>
+</head>
+<body>
+<div class="panel" id="panel">
+  <canvas id="orb" tabindex="0" role="button" aria-label="Zagrid. Tap to stop, interrupt or talk again"></canvas>
+  <div class="words">
+    <div class="status" id="status">Waking up</div>
+    <div class="caption" id="caption"></div>
+    <div class="actions">
+      <button id="said" disabled>You said</button>
+      <button id="reply" disabled>Reply</button>
+    </div>
+  </div>
+  <div class="side">
+    <img id="thumb" alt="Screenshot Zagrid looked at. Click to see it big">
+    <button id="close" aria-label="Close">&#x2715;</button>
+  </div>
+</div>
+
+<script>
+// ---- state pushed from Python (zagrid/panel.py) ---------------------
+const COLORS = {
+  listening: "#FFB38A", transcribing: "#B9A4FF", thinking: "#B9A4FF",
+  speaking: "#7FE0C4", looking: "#F5C451", acting: "#F5C451",
+  done: "#A8D5A2", retry: "#E3B49A", error: "#FF7A70",
+};
+let state = "listening";
+const $ = id => document.getElementById(id);
+
+window.zagrid = {
+  show() { $("panel").classList.add("shown"); },
+  hide() { $("panel").classList.remove("shown"); },
+  reset() {
+    $("caption").textContent = ""; $("caption").classList.remove("live");
+    $("said").disabled = $("reply").disabled = true;
+    $("thumb").classList.remove("has"); $("thumb").removeAttribute("src");
+  },
+  setState(name, label, caption) {
+    state = name;
+    $("status").textContent = label;
+    $("status").style.color = mix(COLORS[name], "#EEE7F3", 0.35);
+    if (caption !== null) zagrid.setCaption(caption, false);
+  },
+  setCaption(text, live) {
+    // Long lines: show the end (what's being said now), not the start,
+    // cut at a word so it reads cleanly.
+    const el = $("caption"), max = 56;
+    if (text.length > max) {
+      const tail = text.slice(-max);
+      text = "…" + tail.slice(tail.indexOf(" ") + 1);
+    }
+    el.textContent = text;
+    el.classList.toggle("live", !!live);
+  },
+  enable(which) { $(which).disabled = false; },
+  setThumb(dataUrl) { $("thumb").src = dataUrl; $("thumb").classList.add("has"); },
+};
+
+// ---- clicks go back to Python ---------------------------------------
+const api = () => window.pywebview.api;
+$("orb").addEventListener("click", () => api().orb_click());
+$("orb").addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") api().orb_click(); });
+$("close").addEventListener("click", () => api().close());
+$("said").addEventListener("click", () => api().open_viewer("said"));
+$("reply").addEventListener("click", () => api().open_viewer("reply"));
+$("thumb").addEventListener("click", () => api().open_viewer("screenshot"));
+
+// ---- the orb ---------------------------------------------------------
+const canvas = $("orb"), ctx = canvas.getContext("2d");
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+const SIZE = 72, dpr = devicePixelRatio || 1;
+canvas.width = canvas.height = SIZE * dpr;
+ctx.scale(dpr, dpr);
+
+let level = 0, target = 0;                  // loudness, smoothed
+let color = hexToRgb(COLORS.listening);      // eases toward the state color
+let done = 0;                               // 0..1, how far into "done"
+let t = 0;
+
+async function pollLevels() {               // mic / voice loudness from Python
+  try {
+    const l = await api().levels();
+    target = state === "listening" ? l.mic : state === "speaking" ? l.voice : 0;
+  } catch (e) { /* api not ready yet */ }
+  setTimeout(pollLevels, 50);
+}
+window.addEventListener("pywebviewready", pollLevels);
+
+function frame() {
+  t += 1 / 60;
+  level += (Math.min(target * 9, 1) - level) * 0.25;
+  color = color.map((c, i) => c + (hexToRgb(COLORS[state])[i] - c) * 0.08);
+  done += ((state === "done" ? 1 : 0) - done) * 0.08;
+  draw();
+  requestAnimationFrame(frame);
+}
+
+function draw() {
+  const c = SIZE / 2, motion = still.matches ? 0 : 1;
+  const [r, g, b] = color.map(Math.round);
+  ctx.clearRect(0, 0, SIZE, SIZE);
+
+  // soft glow behind the blob
+  const glow = ctx.createRadialGradient(c, c, 4, c, c, c);
+  glow.addColorStop(0, `rgba(${r},${g},${b},${0.22 + level * 0.25})`);
+  glow.addColorStop(1, `rgba(${r},${g},${b},0)`);
+  ctx.fillStyle = glow; ctx.fillRect(0, 0, SIZE, SIZE);
+
+  // the blob: a circle whose edge wobbles (more when someone talks)
+  const base = 17 + level * 6 * (1 - done) - done * 4 + Math.sin(t * 1.6) * 0.8 * motion;
+  const wobble = (0.8 + level * 4.5) * motion * (1 - done);
+  ctx.beginPath();
+  for (let i = 0; i <= 64; i++) {
+    const a = (i / 64) * Math.PI * 2;
+    const rad = base + wobble * (Math.sin(a * 3 + t * 2.1) * 0.6
+                               + Math.sin(a * 5 - t * 2.9) * 0.4);
+    const x = c + Math.cos(a) * rad, y = c + Math.sin(a) * rad;
+    i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+  }
+  const body = ctx.createRadialGradient(c - 6, c - 7, 2, c, c, base + 6);
+  body.addColorStop(0, `rgb(${Math.min(r + 40, 255)},${Math.min(g + 40, 255)},${Math.min(b + 40, 255)})`);
+  body.addColorStop(1, `rgb(${r},${g},${b})`);
+  ctx.fillStyle = body; ctx.fill();
+
+  // thinking: one thin arc orbiting the blob
+  if (state === "thinking" || state === "transcribing") {
+    const a = t * 2.4 * motion;
+    ctx.beginPath(); ctx.arc(c, c, base + 8, a, a + 1.1);
+    ctx.strokeStyle = `rgba(${r},${g},${b},.85)`; ctx.lineWidth = 2;
+    ctx.lineCap = "round"; ctx.stroke();
+  }
+  // looking at / acting on the screen: a sweeping ring with tick marks
+  if (state === "looking" || state === "acting") {
+    ctx.save(); ctx.translate(c, c); ctx.rotate(t * 1.2 * motion);
+    ctx.strokeStyle = `rgba(${r},${g},${b},.8)`; ctx.lineWidth = 1.5;
+    for (let k = 0; k < 4; k++) {
+      ctx.beginPath(); ctx.arc(0, 0, base + 8, k * Math.PI / 2 + .25, k * Math.PI / 2 + 1.2); ctx.stroke();
+    }
+    ctx.restore();
+  }
+  // done: a check mark drawn in as the blob settles
+  if (done > 0.05) {
+    ctx.beginPath();
+    ctx.moveTo(c - 6, c); ctx.lineTo(c - 1.5, c + 4.5); ctx.lineTo(c + 7, c - 4.5);
+    ctx.strokeStyle = `rgba(28,23,39,${done})`; ctx.lineWidth = 2.4;
+    ctx.lineCap = ctx.lineJoin = "round";
+    ctx.setLineDash([22]); ctx.lineDashOffset = 22 * (1 - done); ctx.stroke(); ctx.setLineDash([]);
+  }
+}
+
+function hexToRgb(h) { return [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)); }
+function mix(a, b, k) {
+  const x = hexToRgb(a), y = hexToRgb(b);
+  return "rgb(" + x.map((v, i) => Math.round(v + (y[i] - v) * k)).join(",") + ")";
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

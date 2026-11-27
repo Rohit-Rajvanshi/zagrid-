@@ -8,3 +8,4 @@ faster-whisper
 notion-client
 kokoro-onnx
 openwakeword
+pywebview==6.2.1

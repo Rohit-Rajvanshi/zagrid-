@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Zagrid</title>
+<style>
+  :root { --night: #1C1727; --raised: #28212F; --line: #3A3145;
+          --text: #EEE7F3; --muted: #9D93AD; --faint: #5E5570; }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; background: var(--night); color: var(--text);
+    font: 15px/1.6 "Segoe UI Variable Text", "Segoe UI", sans-serif; overflow: hidden; }
+  .frame { height: 100%; display: flex; flex-direction: column;
+    border: 1px solid var(--line); border-radius: 12px; }
+  header { display: flex; align-items: center; padding: 10px 10px 8px 22px;
+    background: var(--raised); border-radius: 11px 11px 0 0; }
+  h1 { font: 600 16px/1.2 Bahnschrift, "Segoe UI", sans-serif;
+    font-stretch: semi-condensed; flex: 1; }
+  .hint { color: var(--faint); font-size: 12px; margin-right: 10px; }
+  #close { width: 28px; height: 28px; border: 0; border-radius: 7px; background: none;
+    color: var(--muted); font-size: 15px; cursor: pointer; }
+  #close:hover { background: var(--line); color: var(--text); }
+  button:focus-visible { outline: 2px solid var(--muted); outline-offset: 1px; }
+  main { flex: 1; overflow: auto; padding: 18px 22px 22px; }
+  #text { max-width: 68ch; white-space: pre-wrap; user-select: text; }
+  #image { display: block; max-width: 100%; border-radius: 6px; }
+  main::-webkit-scrollbar { width: 10px; }
+  main::-webkit-scrollbar-thumb { background: var(--line); border-radius: 5px; }
+</style>
+</head>
+<body>
+<div class="frame">
+  <header class="pywebview-drag-region">
+    <h1 id="title"></h1>
+    <span class="hint">Esc to close</span>
+    <button id="close" aria-label="Close">&#x2715;</button>
+  </header>
+  <main><div id="text"></div><img id="image" alt="" hidden></main>
+</div>
+<script>
+  const close = () => window.pywebview.api.close();
+  document.getElementById("close").addEventListener("click", close);
+  addEventListener("keydown", e => { if (e.key === "Escape") close(); });
+  addEventListener("pywebviewready", async () => {
+    const c = await window.pywebview.api.content();
+    document.getElementById("title").textContent = c.title;
+    if (c.image) {
+      const img = document.getElementById("image");
+      img.src = c.image; img.alt = c.title; img.hidden = false;
+    } else {
+      document.getElementById("text").textContent = c.text;
+    }
+  });
+</script>
+</body>
+</html>
