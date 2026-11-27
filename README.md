@@ -24,7 +24,7 @@ Press a hotkey, ask about whatever you're looking at, and hear the answer, witho
 > **You** *(looking at an email)*: "Add this to Notion, due Friday."
 > **Zagrid**: "On it. Done, Rohit. I added *reply to Sam* to your tasks, due Friday."
 
-- **Sees what you see.** `Ctrl+Alt+Z` screenshots the active window, and Claude reads it along with your question.
+- **Sees what you see, only when it needs to.** Wake it with `Ctrl+Alt+Z` or by saying "Alexa". Most questions go to Claude as text only. When the answer depends on your screen ("what's this error?"), Claude takes a look at the window you were using.
 - **Voice first.** The mic is already listening when the panel appears, and it stops by itself when you pause.
 - **Talks back naturally and quickly.** Replies are **streamed**: Zagrid starts speaking at the first finished sentence, in a natural local voice.
 - **Holds a conversation.** It asks one question when you're vague, answers follow-ups, and ends when you say "got it" or just stay quiet.
@@ -50,28 +50,32 @@ Press a hotkey, ask about whatever you're looking at, and hear the answer, witho
 
 - **Tap the orb** to stop recording early, interrupt Zagrid, or talk again.
 - **Spoken replies are 2–3 sentences.** The full answer sits behind **Reply**.
+- **The thumbnail** appears once Claude has looked at your screen.
 - **Click the thumbnail, You said, or Reply** to open it in a viewer in the centre of the screen. `Esc` closes it.
 
 ## How it works
 
 ```mermaid
 flowchart LR
-    A[Ctrl+Alt+Z] --> B[Screenshot of<br/>active window]
-    B --> C[Corner panel<br/>mic listening]
+    A[Ctrl+Alt+Z<br/>or &quot;Alexa&quot;] --> C[Corner panel<br/>mic listening]
     C --> D[Whisper<br/><i>local</i>]
-    D --> E[Claude Sonnet 5.5<br/><i>streamed</i>]
+    D --> E[Claude Sonnet 5.5<br/><i>streamed, text only</i>]
     E -. hard question .-> F[Opus 5.5<br/>advisor]
     F -.-> E
+    E -. needs to see .-> B[look_at_screen<br/>screenshot]
+    B -.-> E
     E -- add task --> G[(Notion<br/>Tasks)]
     E -- spoken part --> H[Sentence splitter]
     H --> I[Kokoro voice<br/><i>local</i>]
     I -- follow-up? --> C
 ```
 
-1. **Capture.** The active window's edges come from the Windows API (`ctypes`), and Pillow saves the screenshot.
+1. **Wake.** Zagrid notes which window you were using (Windows API via `ctypes`) and grabs a picture of it right away, before the panel can cover anything. The picture stays on your PC unless Claude asks for it.
 2. **Listen.** `sounddevice` records the mic, measures loudness for the waveform, and detects when you stop talking.
 3. **Transcribe.** `faster-whisper` turns speech into text **on your PC**.
-4. **Think.** The screenshot (shrunk to 1568 px to save tokens) and your words go to **Claude Sonnet 5.5**. Claude replies in a fixed JSON shape (`say`, `full_reply`, `keep_listening`) and can call two tools:
+4. **Think.** Your words, the time and the window's title go to **Claude Sonnet 5.5** as text. Claude replies in a fixed JSON shape (`say`, `full_reply`, `keep_listening`) and can call three tools:
+   - `look_at_screen`: the window you were using (or its whole monitor), shrunk to 1568 px. The first look reuses the wake-up picture; later looks are fresh, with the panel hidden for a moment.
+     If your words clearly point at the screen ("this", "here", "error", "look"...), the screenshot goes along with the first message, which saves a round trip.
    - `add_notion_task`, run by Zagrid's own code
    - the **advisor**, an API feature where Sonnet asks Opus 5.5 for help on hard questions
 5. **Speak.** As the reply streams in, the `say` text is cut into sentences. **Kokoro** speaks each one while the next is being made, so there are no gaps.
@@ -126,6 +130,7 @@ The first run downloads the Whisper model (~140 MB). Whisper and the voice then 
 | `EFFORT` | `zagrid/vision.py` | `"low"` | How hard Claude thinks. Lower means the first word arrives sooner. |
 | `MAX_IMAGE_SIDE` | `zagrid/vision.py` | `1568` | Screenshot size sent to Claude. Raise it if small text is misread. |
 | `USER_NAME` | `zagrid/vision.py` | `"Rohit"` | What Zagrid calls you |
+| `LOG_SETUP` | `zagrid/vision.py` | `"v2.1-cached-system-and-guess"` | Label written to the cost log, to compare versions |
 | `VOICE` | `zagrid/speech.py` | `"af_heart"` | Kokoro voice. Others include `am_michael`, `bf_emma` and `bm_george`. |
 | `SILENCE_AFTER_SPEECH` | `zagrid/audio.py` | `1.5` s | How long a pause ends your turn |
 
@@ -135,18 +140,27 @@ Whisper, Kokoro and the Notion API are **free**. Only Claude costs money:
 
 | | Roughly |
 |---|---|
-| First question with a screenshot | ~1¢ |
-| Each follow-up (screenshot cached) | < 1¢ |
-| When Sonnet consults Opus | +3–5¢ |
-| **20 conversations a day** | **≈ $12–14 / month** |
+| Quick question, no screenshot (e.g. "capital of Japan?") | ~0.1¢ |
+| Add a task | ~0.6¢ |
+| Question about your screen | ~0.8–1.6¢ |
+| Each follow-up (history cached) | ~0.3–0.5¢ |
+| When Sonnet consults Opus | +5–6¢ |
+
+Measured on Rohit's PC (Nov 2026). The first conversation after 5 quiet minutes costs ~0.6¢ more, because the cached system prompt has expired.
+
+Every API call is logged to `logs/usage.jsonl` (git-ignored) with its tokens, a rough cost and the time to the first reply text. See the averages with:
+
+```powershell
+.venv\Scripts\python.exe -m zagrid.costlog
+```
 
 These are estimates. Check the real numbers under **Usage** in the Anthropic console.
 
 ## Privacy
 
 - **On your PC:** speech-to-text and the voice run locally, and your audio never leaves your machine.
-- **Sent to Anthropic:** only the screenshot and the transcribed text, to answer you.
-- **Saved:** screenshots go to `screenshots\`, which is git-ignored. Clear it whenever you like.
+- **Sent to Anthropic:** the transcribed text and the title of the window you were using. A screenshot is sent only when Claude decides it needs to look.
+- **Saved:** screenshots Claude looked at go to `screenshots\`, and the cost log to `logs\`. Both are git-ignored. Clear them whenever you like.
 
 ## Project structure
 
@@ -154,10 +168,12 @@ These are estimates. Check the real numbers under **Usage** in the Anthropic con
 zagrid/
 ├── main.py             # hotkey + startup (warms up Whisper and the voice)
 └── zagrid/
-    ├── screenshot.py   # active-window capture (Windows API via ctypes)
+    ├── screenshot.py   # window / monitor capture (Windows API via ctypes)
     ├── audio.py        # mic recording, loudness, end-of-speech detection
     ├── transcribe.py   # speech → text (faster-whisper, local)
     ├── vision.py       # Claude: streaming, tools, advisor, prompts
+    ├── costlog.py      # tokens + rough cost per API call → logs/usage.jsonl
+    ├── wakeword.py     # "Alexa" wake word (openWakeWord, local)
     ├── notion.py       # add a row to the Tasks database
     ├── sentences.py    # cut streaming text into sentences
     ├── speech.py       # text → speech (Kokoro, local), gapless playback
@@ -168,13 +184,14 @@ zagrid/
 
 ## Roadmap
 
-- [ ] Say **"Zagrid"** (wake word) instead of pressing the hotkey
+- [x] Wake word (**"Alexa"** for now; a custom "Zagrid" model later)
 - [ ] Tray icon, and start with Windows
 - [ ] More tools: "what's on my plate today?", mark tasks done, calendar, copy to clipboard
-- [ ] Log file and automatic screenshot cleanup
+- [x] Cost log
+- [ ] Automatic screenshot cleanup
 
 ## Built with
 
-[Claude API](https://docs.claude.com) · [faster-whisper](https://github.com/SYSTRAN/faster-whisper) · [Kokoro](https://github.com/thewh1teagle/kokoro-onnx) · [notion-client](https://github.com/ramnes/notion-sdk-py) · [pynput](https://github.com/moses-palmer/pynput) · [sounddevice](https://github.com/spatialaudio/python-sounddevice) · [Pillow](https://python-pillow.org) · tkinter
+[Claude API](https://docs.claude.com) · [faster-whisper](https://github.com/SYSTRAN/faster-whisper) · [Kokoro](https://github.com/thewh1teagle/kokoro-onnx) · [notion-client](https://github.com/ramnes/notion-sdk-py) · [openWakeWord](https://github.com/dscripka/openWakeWord) · [pynput](https://github.com/moses-palmer/pynput) · [sounddevice](https://github.com/spatialaudio/python-sounddevice) · [Pillow](https://python-pillow.org) · tkinter
 
 <div align="center"><sub>Built step by step as a learning project, with Claude Code.</sub></div>

@@ -1,7 +1,8 @@
 """Zagrid entry point.
 
-Press Ctrl+Alt+Z (or say "Alexa"): it screenshots the active window, opens the Zagrid popup,
-listens to what you say, and asks Claude about it.
+Press Ctrl+Alt+Z (or say "Alexa"): it opens the Zagrid popup, listens to
+what you say, and asks Claude. Claude looks at the window you were using
+only if it needs to.
 """
 import queue
 import threading
@@ -9,24 +10,24 @@ import tkinter as tk
 
 from pynput import keyboard
 
-from zagrid.screenshot import save_screenshot
+from zagrid.screenshot import ScreenContext
 from zagrid.speech import load_voice
 from zagrid.transcribe import load_model
 from zagrid.ui import ZagridWindow
 from zagrid.wakeword import WakeWordListener
 
 # tkinter only works from the main thread, but the hotkey fires on pynput's
-# thread. So the hotkey just drops the screenshot path into this queue, and
+# thread. So the hotkey just drops what was on screen into this queue, and
 # the main thread checks the queue 10 times a second.
 captures = queue.Queue()
 
 
 def on_hotkey():
-    # Screenshot right away, before our own popup covers the window.
-    path = save_screenshot()
-    if path:
-        print(f"Saved: {path}")
-        captures.put(path)
+    # Note the window right away, before our own popup covers it. The
+    # picture stays on this PC unless Claude asks to look.
+    screen = ScreenContext()
+    print(f"Woke up in: {screen.title or 'unknown window'}")
+    captures.put(screen)
 
 
 def check_for_captures():

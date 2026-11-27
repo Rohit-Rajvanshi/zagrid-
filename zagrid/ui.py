@@ -5,10 +5,12 @@ you stay in the app you were using.
                  LISTENING            [ You said ] [ Reply ]
 
 Conversation loop: listen -> transcribe -> think -> speak -> repeat."""
+import contextlib
 import ctypes
 import math
 import queue
 import threading
+import time
 import tkinter as tk
 import tkinter.font as tkfont
 
@@ -76,10 +78,12 @@ class Pill:
 
 
 class ZagridWindow:
-    def __init__(self, root, screenshot_path):
+    def __init__(self, root, screen):
+        """screen: a ScreenContext (what was in front of you at wake-up)."""
         self.root = root
-        self.screenshot_path = screenshot_path
-        self.conversation = Conversation(screenshot_path)
+        self.screen = screen
+        self.screenshot_path = None   # set once Claude looks at the screen
+        self.conversation = Conversation(screen.title, self.look)
         self.speaker = None           # a new Speaker for every reply
         self.recorder = None
         self.results = queue.Queue()  # background threads -> UI thread
@@ -105,13 +109,11 @@ class ZagridWindow:
         body = tk.Frame(self.win, bg=BG, padx=int(14 * s), pady=int(12 * s))
         body.pack(padx=1, pady=1)              # 1px BORDER-colored outline
 
-        # Left: rounded screenshot thumbnail (click to see it big)
-        img = Image.open(screenshot_path)
-        img.thumbnail((int(76 * s), int(56 * s)))
-        self.thumb = ImageTk.PhotoImage(rounded_image(img, int(8 * s)))
-        thumb = tk.Label(body, image=self.thumb, bg=BG, cursor="hand2")
-        thumb.grid(row=0, column=0, rowspan=2, padx=(0, int(12 * s)))
-        thumb.bind("<Button-1>", lambda e: self.open_viewer(
+        # Left: rounded screenshot thumbnail (click to see it big). Only
+        # shown once Claude has looked at the screen; see show_thumbnail().
+        self.thumb = None
+        self.thumb_label = tk.Label(body, bg=BG, cursor="hand2")
+        self.thumb_label.bind("<Button-1>", lambda e: self.open_viewer(
             viewer.show_image, self.screenshot_path))
 
         # Orb: the mic button. Its look changes with the state.
@@ -165,6 +167,38 @@ class ZagridWindow:
         ctypes.windll.user32.SetWindowLongW(
             hwnd, GWL_EXSTYLE, style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
 
+    def show_thumbnail(self, path):
+        self.screenshot_path = path
+        s = self.s
+        img = Image.open(path)
+        img.thumbnail((int(76 * s), int(56 * s)))
+        self.thumb = ImageTk.PhotoImage(rounded_image(img, int(8 * s)))
+        self.thumb_label.config(image=self.thumb)
+        self.thumb_label.grid(row=0, column=0, rowspan=2,
+                              padx=(0, int(12 * s)))
+        self.place_top_right()  # the panel got wider: keep it in the corner
+
+    # ---- looking at the screen (runs on a background thread) ----------
+    def look(self, target):
+        """Called by Claude's look_at_screen tool. Returns the image path."""
+        path = self.screen.look(full_screen=(target == "full_screen"),
+                                hidden=self.hidden)
+        self.results.put(("looked", path))  # UI thread shows the thumbnail
+        return path
+
+    @contextlib.contextmanager
+    def hidden(self):
+        """Make the panel invisible for a moment, so it isn't in the
+        screenshot. tkinter only works on the UI thread, so ask it to."""
+        ready = threading.Event()
+        self.results.put(("alpha", (0.0, ready)))
+        ready.wait(1.0)
+        time.sleep(0.1)  # give Windows time to redraw what's behind it
+        try:
+            yield
+        finally:
+            self.results.put(("alpha", (0.97, None)))
+
     def open_viewer(self, show, *args):
         """Open the center viewer (only one at a time)."""
         if self.viewer and self.viewer.winfo_exists():
@@ -217,6 +251,8 @@ class ZagridWindow:
         def on_tool_start(name):  # don't sit in silence while a tool runs
             if name == "advisor":
                 speaker.say("Let me think about that one.")
+            elif name == "look_at_screen":
+                speaker.say("Let me take a look.")
             else:
                 speaker.say("On it.")
 
@@ -268,6 +304,16 @@ class ZagridWindow:
                 self.start_listening()      # wait for his reply
             else:
                 self.finish_conversation()
+
+        elif kind == "looked":
+            self.show_thumbnail(value)
+
+        elif kind == "alpha":
+            alpha, ready = value
+            self.win.attributes("-alpha", alpha)
+            self.win.update_idletasks()
+            if ready:
+                ready.set()
 
         elif kind == "error":
             self.reply_text = value
