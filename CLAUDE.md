@@ -34,4 +34,5 @@ A personal assistant for Windows, built step by step as a learning project.
 - All 7 manual tests passed with real keys on Rohit's PC (2026-11-26)
 - [ ] Rohit reviews every line of the code (written mostly by Claude while he was away)
 - [ ] Push to GitHub (Rohit creates the repo and runs `gh auth login` himself)
-- [ ] Later: wake word "Zagrid". Rohit wants to read about the libraries (Porcupine vs openWakeWord) and build it himself, with Claude reviewing. Don't write it for him.
+- [x] Wake word (openWakeWord, built-in "Alexa" model for now) in zagrid/wakeword.py; paused while a popup is open. Tested by Rohit 2026-11-27
+- [ ] Real "Zagrid" word: Colab training didn't work out; Rohit may switch to Porcupine once he has a business email
