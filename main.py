@@ -10,10 +10,12 @@ import tkinter as tk
 
 from pynput import keyboard
 
+from zagrid import reminders
 from zagrid.screenshot import ScreenContext
-from zagrid.speech import load_voice
+from zagrid.speech import Speaker, load_voice
 from zagrid.transcribe import load_model
 from zagrid.ui import ZagridWindow
+from zagrid.vision import USER_NAME
 from zagrid.wakeword import WakeWordListener
 
 # tkinter only works from the main thread, but the hotkey fires on pynput's
@@ -58,6 +60,26 @@ hotkeys.start()  # runs on its own thread
 # The wake word does exactly what the hotkey does.
 wake = WakeWordListener(on_hotkey)
 wake.start()  # sounddevice runs it on its own thread
+
+
+def speak_reminder(message, missed):
+    """Runs on the reminder thread. The wake word is paused while it
+    speaks, so Zagrid's voice can't wake it up."""
+    print(f"Reminder: {message}")
+    wake.paused.set()
+    try:
+        speaker = Speaker()
+        missed = "you missed a reminder earlier: " if missed else ""
+        speaker.say(f"Hey {USER_NAME}, {missed}{message}.")
+        speaker.finish()
+        speaker.wait()
+    finally:
+        wake.paused.clear()
+
+
+# Reminders wait while a conversation is going on (the wake word is paused
+# then), so two voices never talk over each other.
+reminders.start(speak_reminder, busy=wake.paused.is_set)
 
 print('Zagrid running. Press Ctrl+Alt+Z or say "Alexa", Ctrl+C here to quit.')
 check_for_captures()

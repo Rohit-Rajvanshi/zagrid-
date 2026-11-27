@@ -6,3 +6,4 @@ models/
 logs/
 memory.md
 state.json
+reminders.json

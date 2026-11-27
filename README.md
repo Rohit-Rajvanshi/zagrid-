@@ -33,6 +33,7 @@ Press a hotkey, ask about whatever you're looking at, and hear the answer, witho
 - **A chill friend, not a robot.** Its personality lives in `personality.md`: relaxed, warm, light jokes, honest when it doesn't know. Edit it any time.
 - **Remembers you.** Tell it something lasting ("I study DSA in the evenings") and it saves it to `memory.md` by itself and says "Noted." Secrets (passwords, keys, card numbers) are never stored.
 - **Greets you like a person.** "Late one, Rohit." at 3am, "Morning." at 7. It depends on the time and how long since you last talked, and never repeats itself back to back.
+- **Does quick things for you.** "Open Spotify", "search YouTube for lofi", "open my GitHub", "next song", "turn it down a bit", "summarise what I copied", "remind me in 25 minutes to stretch". Reminders are spoken out loud when they're due, even with the panel closed, and survive a restart.
 - **Smart about cost.** Sonnet answers, and only consults Opus when a question is genuinely hard.
 
 ## The panel
@@ -76,11 +77,15 @@ flowchart LR
 1. **Wake.** Zagrid notes which window you were using (Windows API via `ctypes`) and grabs a picture of it right away, before the panel can cover anything. The picture stays on your PC unless Claude asks for it.
 2. **Listen.** `sounddevice` records the mic, measures loudness for the waveform, and detects when you stop talking.
 3. **Transcribe.** `faster-whisper` turns speech into text **on your PC**.
-4. **Think.** Your words, the time and the window's title go to **Claude Sonnet 5.5** as text. Claude replies in a fixed JSON shape (`say`, `full_reply`, `keep_listening`) and can call four tools:
+4. **Think.** Your words, the time and the window's title go to **Claude Sonnet 5.5** as text. Claude replies in a fixed JSON shape (`say`, `full_reply`, `keep_listening`) and can call these tools:
    - `look_at_screen`: the window you were using (or its whole monitor), shrunk to 1568 px. The first look reuses the wake-up picture; later looks are fresh, with the panel hidden for a moment.
      If your words clearly point at the screen ("this", "here", "error", "look"...), the screenshot goes along with the first message, which saves a round trip.
    - `add_notion_task`, run by Zagrid's own code
    - `remember`: add or remove a line in `memory.md` (no duplicates, no secrets, at most 40 lines)
+   - `open_app` (names from `apps.json`, then your Start menu), `open_web` (an address, or a Google / YouTube / GitHub / Wikipedia / Maps search)
+   - `media_control`: play/pause, next, previous, volume, mute (the media keys, via pynput)
+   - `read_clipboard`: the text you last copied (Windows API)
+   - `reminder`: set, list or cancel. Saved in `reminders.json`; a background thread speaks each one when it's due (waiting until any conversation is over), with the wake word paused so Zagrid can't wake itself
    - the **advisor**, an API feature where Sonnet asks Opus 5.5 for help on hard questions
 5. **Speak.** As the reply streams in, the `say` text is cut into sentences. **Kokoro** speaks each one while the next is being made, so there are no gaps.
 6. **Repeat** if Claude asked a question or you might follow up. Otherwise the panel closes.
@@ -135,8 +140,10 @@ The first run downloads the Whisper model (~140 MB). Whisper and the voice then 
 | `MAX_IMAGE_SIDE` | `zagrid/vision.py` | `1568` | Screenshot size sent to Claude. Raise it if small text is misread. |
 | `USER_NAME` | `zagrid/vision.py` | `"Rohit"` | What Zagrid calls you |
 | Personality | `personality.md` | chill friend | Zagrid's tone of voice, in plain words. Read every time it wakes up |
+| Apps | `apps.json` | Spotify, GitHub, Gmail... | Your names for apps and sites → what to open (a program, path, URL or app link like `spotify:`) |
+| `WAKE_WORD` / `THRESHOLD` | `zagrid/wakeword.py` | `"alexa"` / `0.5` | The openWakeWord model (swap in a custom one later) and how sure it must be |
 | Memory | `memory.md` | empty | What Zagrid knows about you. It edits this itself; you can too. See `memory.example.md` |
-| `LOG_SETUP` | `zagrid/vision.py` | `"v3-personality-memory"` | Label written to the cost log, to compare versions |
+| `LOG_SETUP` | `zagrid/vision.py` | `"v4-quick-tools"` | Label written to the cost log, to compare versions |
 | `VOICE` | `zagrid/speech.py` | `"af_heart"` | Kokoro voice. Others include `am_michael`, `bf_emma` and `bm_george`. |
 | `SILENCE_AFTER_SPEECH` | `zagrid/audio.py` | `1.5` s | How long a pause ends your turn |
 | `MIC` | `zagrid/audio.py` | `"fifine MME"` | Which mic to use (part of its name). `None` = Windows default |
@@ -167,7 +174,8 @@ These are estimates. Check the real numbers under **Usage** in the Anthropic con
 
 - **On your PC:** speech-to-text and the voice run locally, and your audio never leaves your machine.
 - **Sent to Anthropic:** the transcribed text and the title of the window you were using. A screenshot is sent only when Claude decides it needs to look.
-- **Saved:** screenshots Claude looked at go to `screenshots\`, the cost log to `logs\`, what Zagrid remembers about you to `memory.md`, and when you last talked to `state.json`. All are git-ignored. Clear them whenever you like.
+- **Saved:** screenshots Claude looked at go to `screenshots\`, the cost log to `logs\`, what Zagrid remembers about you to `memory.md`, when you last talked to `state.json`, and your reminders to `reminders.json`. All are git-ignored. Clear them whenever you like.
+- **The clipboard is read only when you ask** ("what I copied"), and then sent to Claude.
 - **Memory is sent to Anthropic** with every request, as part of the system prompt, so Claude knows it.
 
 ## Project structure
@@ -177,12 +185,15 @@ zagrid/
 ├── main.py             # hotkey + startup (warms up Whisper and the voice)
 ├── personality.md      # Zagrid's tone of voice (edit freely)
 ├── memory.example.md   # what memory.md looks like
+├── apps.json           # your app / site names for "open ..."
 └── zagrid/
     ├── screenshot.py   # window / monitor capture (Windows API via ctypes)
     ├── audio.py        # mic recording, loudness, end-of-speech detection
     ├── transcribe.py   # speech → text (faster-whisper, local)
     ├── vision.py       # Claude: streaming, tools, advisor, prompts
     ├── memory.py       # memory.md (facts about you) + state.json (last talk, greeting)
+    ├── actions.py      # open apps/sites, media keys, clipboard
+    ├── reminders.py    # reminders: reminders.json + a checker thread
     ├── costlog.py      # tokens + rough cost per API call → logs/usage.jsonl
     ├── wakeword.py     # "Alexa" wake word (openWakeWord, local)
     ├── notion.py       # add a row to the Tasks database
@@ -197,7 +208,8 @@ zagrid/
 
 - [x] Wake word (**"Alexa"** for now; a custom "Zagrid" model later)
 - [ ] Tray icon, and start with Windows
-- [ ] More tools: "what's on my plate today?", mark tasks done, calendar, copy to clipboard
+- [x] Quick tools: open apps/sites, media, clipboard, reminders
+- [ ] More tools: "what's on my plate today?", mark tasks done, calendar
 - [x] Cost log
 - [ ] Automatic screenshot cleanup
 

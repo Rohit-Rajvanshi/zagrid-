@@ -15,7 +15,7 @@ import jiter
 from dotenv import load_dotenv
 from PIL import Image
 
-from zagrid import memory
+from zagrid import actions, memory, reminders
 from zagrid.costlog import log_usage
 from zagrid.notion import add_task
 
@@ -46,8 +46,10 @@ USER_NAME = "Rohit"
 # one API call instead of two. Anything missed, Claude can still look at.
 SCREEN_WORDS = re.compile(r"\b(this|these|here|screen|error|look(ing)?|see(ing)?|"
                           r"showing|page|window|tab|code|line)\b", re.I)
+# ...unless he's talking about what he copied: that's the clipboard.
+CLIPBOARD_WORDS = re.compile(r"\b(copied|clipboard)\b", re.I)
 # Written into logs/usage.jsonl so costs before/after a change can be compared.
-LOG_SETUP = "v3-personality-memory"
+LOG_SETUP = "v4-quick-tools"
 # Zagrid's tone of voice. Plain text, edit it freely (read at every wake-up).
 PERSONALITY_FILE = Path(__file__).parent.parent / "personality.md"
 
@@ -71,6 +73,14 @@ tool without asking, and mention it in a word or two ("Noted."). Don't save
 one-off details, what's on his screen, or anything secret (passwords, keys,
 codes, bank details). When a fact changes, remove the old one and add the
 new one. If he asks you to forget something, remove it.
+
+Quick actions: you can open apps and websites, search sites, control media
+and volume, read his clipboard, and set reminders. Just do them, no
+confirmation needed, and confirm in a few words ("Opening Spotify.",
+"Reminder set for 3:40."). For "what I copied" or "my clipboard", read the
+clipboard instead of looking at the screen. Reminders are spoken out loud
+when they're due, even if this panel is closed. Set keep_listening to false
+after a quick action unless he's clearly not done.
 
 You can't see his screen unless you call look_at_screen. Call it only when
 the answer depends on what's on screen: "what's this error?", "what does
@@ -202,6 +212,83 @@ REMEMBER_TOOL = {
 }
 
 
+OPEN_APP_TOOL = {
+    "name": "open_app",
+    "description": "Open an app or one of Rohit's saved places. Known "
+                   "names: " + ", ".join(actions.app_names()) + ". Other "
+                   "installed apps are found by their Start menu name.",
+    "strict": True,
+    "input_schema": {
+        "type": "object",
+        "properties": {"name": {"type": "string"}},
+        "required": ["name"],
+        "additionalProperties": False,
+    },
+}
+
+OPEN_WEB_TOOL = {
+    "name": "open_web",
+    "description": "Open a website in his browser. site 'url': query is "
+                   "the address. Otherwise search that site for query.",
+    "strict": True,
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "site": {"type": "string", "enum": ["url"] + list(actions.SEARCH)},
+            "query": {"type": "string"},
+        },
+        "required": ["site", "query"],
+        "additionalProperties": False,
+    },
+}
+
+MEDIA_TOOL = {
+    "name": "media_control",
+    "description": "Press a media key: play/pause, next or previous track, "
+                   "volume up/down, mute. For volume, steps = how many "
+                   "presses, about 2% each (5 = a bit, 15 = a lot).",
+    "strict": True,
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "action": {"type": "string", "enum": list(actions.MEDIA_KEYS)},
+            "steps": {"type": "integer"},
+        },
+        "required": ["action", "steps"],
+        "additionalProperties": False,
+    },
+}
+
+CLIPBOARD_TOOL = {
+    "name": "read_clipboard",
+    "description": "Read the text Rohit last copied.",
+    "strict": True,
+    "input_schema": {"type": "object", "properties": {}, "required": [],
+                     "additionalProperties": False},
+}
+
+REMINDER_TOOL = {
+    "name": "reminder",
+    "description": "Set, list or cancel spoken reminders. set: give "
+                   "in_minutes (e.g. 25) OR at (local ISO time like "
+                   "2026-11-28T15:00), the other as 0 / empty. message is "
+                   "what to remind him of, e.g. 'time to stretch'. cancel: "
+                   "message roughly matches the one to cancel.",
+    "strict": True,
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "action": {"type": "string", "enum": ["set", "list", "cancel"]},
+            "message": {"type": "string"},
+            "in_minutes": {"type": "number"},
+            "at": {"type": "string"},
+        },
+        "required": ["action", "message", "in_minutes", "at"],
+        "additionalProperties": False,
+    },
+}
+
+
 # The advisor is a "server tool": Anthropic runs it, not our code.
 ADVISOR_TOOL = {
     "type": "advisor_20260301",
@@ -215,7 +302,8 @@ ADVISOR_TOOL = {
 def _request_settings():
     """The parts of the API request that differ between the two setups."""
     settings = {
-        "tools": [NOTION_TOOL, LOOK_TOOL, REMEMBER_TOOL],
+        "tools": [NOTION_TOOL, LOOK_TOOL, REMEMBER_TOOL, OPEN_APP_TOOL,
+                  OPEN_WEB_TOOL, MEDIA_TOOL, CLIPBOARD_TOOL, REMINDER_TOOL],
         # If the safety filter wrongly declines, retry on another model.
         "betas": ["server-side-fallback-2026-07-01"],
         "fallbacks": "default",
@@ -282,7 +370,8 @@ class Conversation:
                        f"{user_text}")
         else:
             content = user_text
-        if not self.looked and SCREEN_WORDS.search(user_text):
+        if (not self.looked and SCREEN_WORDS.search(user_text)
+                and not CLIPBOARD_WORDS.search(user_text)):
             try:
                 content = [_image_block(self.look("active_window")),
                            {"type": "text", "text": "(Screenshot of that "
@@ -409,7 +498,14 @@ class _SayReader:
 def _run_tool(block, look):
     """Run the tool Claude asked for and package the result for Claude."""
     try:
-        if block.name == "remember":
+        quick = {"open_app": actions.open_app, "open_web": actions.open_web,
+                 "media_control": actions.media,
+                 "read_clipboard": actions.read_clipboard,
+                 "reminder": reminders.reminder_tool}
+        if block.name in quick:
+            content = quick[block.name](**block.input)
+            print(f"{block.name}: {content[:200]}")
+        elif block.name == "remember":
             content = memory.remember(**block.input)
             print(f"Memory ({block.input['action']}): {content}")
         elif block.name == "look_at_screen":
